@@ -27,7 +27,7 @@ Tags: **[stock-dt]** read from Amazon's DTB, **[techo5]** from TECHO5's hardware
 | msdc0 | - | eMMC 4 GB, 8-bit, HS200 1.8 V in stock | mtk-sd | |
 | msdc2 | - | MT7668 SDIO (Wi-Fi + BT) | BT: btmtksdio (lists 0x7668). Wi-Fi: none | EINT GPIO71 (DAT1) |
 | usb0 | - | musb, D-/D+ on TM4/TM5, GND TM1/TM3 | musb mediatek glue | no VBUS drive |
-| uart0 | 0x11005000 | console, GPIO62 RX / GPIO63 TX, 921600 | 8250_mtk | TM59 TX (kit XDA thread), TM60 RX, 1.8 V I/O [inferred]; LK silences kernel UART output on stock |
+| uart0 | 0x11005000 | console, GPIO62 RX / GPIO63 TX, 921600 | 8250_mtk | TM59 TX, TM60 RX, 1.8 V I/O [verified: 200/200 TX and 50/50 RX test lines at 115200 and 921600 via /dev/ttyMT0 in TWRP, TXS0108E to FT232H]. LK silences kernel UART output on stock (`printk.disable_uart=1`). Preloader/LK baud unconfirmed |
 
 ## GPIOs
 
