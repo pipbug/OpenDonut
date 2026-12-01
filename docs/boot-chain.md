@@ -65,11 +65,20 @@ Stock carries 5 appended DTBs (Proto, HVT, EVT, DVT, PVT); LK chose PVT. Selecti
 - `skip_initramfs`, `dm=`, `printk.disable_uart` are Android/MTK-only; mainline ignores them.
 - Our `console=ttyS0` is after LK's console= args, so it becomes /dev/console.
 
+## Mainline first boot (2026-11-30) [verified]
+
+Three fixes took 7.3.7 from silent to a shell:
+1. **Image size**: LK inflates the kernel below its own code at 0x41E00000. A 28.85 MiB Image failed `inflate() error! return -5`; trimming defconfig (no ACPI/EFI/PCI/NUMA/KVM/Xen/SCSI/ATA/MTD/Ethernet/WLAN/extra USB hosts, no RELOCATABLE/KASLR) gave 20.6 MiB. pack-boot.sh caps at 24 MiB [inferred margin].
+2. **Load address**: mainline has text_offset 0 and needs a 2 MiB-aligned base; at stock 0x40080000 a non-RELOCATABLE Image is silent after `el3_exit`. pack-boot.sh now uses kernel_offset 0x200000 (0x40200000); LK honours it (`booting linux @ 0x40200000`). Image flags allow placement anywhere, so no RAM is lost.
+3. **Idle and clocks**: with mt8516.dtsi's PSCI cpuidle states, CPU0 went idle and never woke (RCU stall, watchdog reset loop); the board DTS deletes `cpu-idle-states` [cause inferred: no SPM/MCDI in mainline]. Then the board froze right after `clk: Disabling unused clocks` with no stall report and no watchdog reset; `clk_ignore_unused pd_ignore_unused` on the cmdline fixes it until the culprit clock is found.
+
+LK still prepends its own cmdline (Android args show up as unknown parameters / init environment); harmless.
+
 ## Memory constraints
 
 - BL31 reserved at 0x43000000 (0x30000). Decompressed Image (incl. BSS) from 0x40080000 must end below it: ~47 MiB. pack-boot.sh checks the arm64 header image_size.
 - ram_console 0x44400000, pstore 0x44410000 (0xe0000), minirdump 0x444f0000. A ramdisk at 0x44000000 must stay < 4 MiB; TECHO5 reports larger initramfs at that address never boots and moved theirs to 0x43478000.
-- 0x40080000 is not 2 MiB aligned; expected fine on current arm64, unverified with this LK.
+- 0x40080000 is not 2 MiB aligned and does not work for mainline (see above); kernel now loads at 0x40200000.
 
 ## A/B slot control
 

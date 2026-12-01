@@ -16,7 +16,7 @@ Done:
 - Minimal busybox initramfs (`initramfs/`), built into the kernel.
 
 Not done / not verified on hardware:
-- No mainline boot attempted. UART0 verified: TM59 TX / TM60 RX, 1.8 V, 921600; preloader/LK/kaeru log readable (docs/boot-chain.md).
+- **Mainline 7.3.7 boots to a busybox shell on ttyS0 (2026-11-30)** from boot_a: 4 CPUs, 485 MiB, eMMC (HS), buttons on EINT, MT7668 SDIO enumerated (037a:7608/7668, SDR104). Needs `clk_ignore_unused pd_ignore_unused` and no PSCI cpuidle states (see docs/boot-chain.md). UART0 verified: TM59 TX / TM60 RX, 1.8 V, 921600; preloader/LK/kaeru log readable (docs/boot-chain.md).
 - `fastboot getvar all` captured. kaeru has no `fastboot boot`; slot switching also swaps lk_a/lk_b in the preloader, so test kernels go to boot_a (docs/boot-chain.md).
 - Preloader-handshake recovery path (`boot-recovery.sh`) not yet tested by the user.
 - 0x40080000 alignment, IS31FL3236 SDB polarity, GPIO107 semantics on mainline, I2S0/I2S3 roles.
@@ -39,7 +39,7 @@ Bring-up uses `fastboot boot` from RAM if kaeru allows it; Fire OS stays in boot
 ## Next tasks, in order
 
 1. With user: UART0 TX pad (GPIO63), `fastboot getvar all`, test `boot-recovery.sh` once.
-2. Build 7.3.7 with defconfig + `kernel/donut.config`, pack, `fastboot boot`. Iterate on the DTS until shell on ttyS0 (see failure order below).
+2. Done: shell on ttyS0. Follow-ups: find the clock(s) `clk_disable_unused` must not gate (candidates: apxgpt, memslp_dlyer, debugsys/dbg_atclk; mark CLK_IS_CRITICAL in clk-mt8516.c, drop clk_ignore_unused); `of_clk_hw_onecell_get: invalid index 176` (CLK_TOP_MSDC2_INFRA on msdc2) though SDIO still enumerates; restore stock boot_b from backup; consider U-Boot chainload in boot_a to escape LK's inflate/size limits.
 3. Enable eMMC HS200 (`mmc-hs200-1_8v`, max-frequency 200 MHz) once HS52 is stable.
 4. Stage 2: enable i2c0/i2c2; probe TAS2770, IS31FL3236 (add led@N children, offset 3, 12 RGB clockwise), OPT3001/TSL2572; patch tlv320adc3xxx for a shared reset GPIO (GPIOD_FLAGS_BIT_NONEXCLUSIVE) or make it optional.
 5. Bluetooth: btmtksdio on mmc2 + `mediatek/mt7668pr2h.bin`.

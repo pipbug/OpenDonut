@@ -146,6 +146,17 @@
 	status = "disabled";	/* no PMIC on this board */
 };
 
+/*
+ * PSCI CPU_SUSPEND power-down states: with them, mainline stalled at ~0.25 s with
+ * CPU0 idle and deaf to IPIs, and the watchdog reset the board [verified]. Params
+ * match stock; stock 4.4 also drives the SPM/MCDI that wakes cores, which mainline
+ * lacks for MT8516 [inferred]. Keep cores in WFI until that exists.
+ */
+&cpu0 { /delete-property/ cpu-idle-states; };
+&cpu1 { /delete-property/ cpu-idle-states; };
+&cpu2 { /delete-property/ cpu-idle-states; };
+&cpu3 { /delete-property/ cpu-idle-states; };
+
 &uart0 {
 	pinctrl-names = "default";
 	pinctrl-0 = <&uart0_pins>;
