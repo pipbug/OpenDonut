@@ -52,6 +52,8 @@ First-boot failure triage: (1) LK rejects/ignores the DTB (selection is by root 
 
 ## Build
 
+On macOS (or any docker host): `tools/build-kernel.sh` builds everything in an arm64 Ubuntu container (colima: `colima start --arch aarch64 --vm-type vz --mount-type virtiofs --cpu 8 --memory 8`) and writes `out/boot-donut.img`. Manual steps on a Linux host:
+
 ```sh
 cd linux-7.3.7
 ln -s /path/to/nuecho donut
