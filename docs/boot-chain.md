@@ -40,7 +40,15 @@ Stock cmdline: `bootopt=64S3,32N2,64N2 ...`. Keep `bootopt=64S3,32N2,64N2`: MTK 
 0x200  Image.gz, then DTB(s) back to back
 ```
 
-Stock carries 5 appended DTBs (Proto, HVT, EVT, DVT, PVT); LK chose PVT. Selection key (model vs compatible vs board_id) is unknown, so the mainline DTS keeps `model = "Amazon Donut PVT"` and `compatible = "amzn,donut-pvt", "amzn,donut", ...`.
+Stock carries 5 appended DTBs (Proto, HVT, EVT, DVT, PVT); LK chose PVT. Selection key [verified, TWRP boot UART log 2026-11-30]: LK matches the root `compatible`, logging `Found exact match compatible=amzn,donut-pvt (primary=amzn,donut-pvt)`. The mainline DTS's first compatible is `amzn,donut-pvt`, so it should match the same way.
+
+## LK behaviour seen booting TWRP from swdl [verified, UART log 2026-11-30]
+
+- Volume Up at power-on: kaeru logs `Volume keys: up=1`, `Boot mode reason: Keys`, boots swdl; `lk boot mode = 2`.
+- LK honours the boot.img header addresses: TWRP's header puts the ramdisk at 0x43478000 and tags at 0x48000000, and LK used both (`booting linux @ 0x40080000, ramdisk @ 0x43478000`, `dtb_addr = 0x48000000`).
+- The MTK 0x58881688 kernel header is optional: TWRP's kernel has none (`KERNEL partition magic not match`, `no mkimg header in kernel image`) and boots. pack-boot.sh keeps it anyway to match stock.
+- ATF hands over with `pc=0x40080000, r0=<dtb_addr>`, spsr 0x3c9 (EL2h, DAIF masked): standard arm64 boot protocol.
+- TWRP is 4.4.22 with a 13.8 MB ramdisk; load boot.img 1.6 s, decompress 311 ms.
 
 ## LK fixups to the DTB (appended PVT vs live /proc/device-tree)
 

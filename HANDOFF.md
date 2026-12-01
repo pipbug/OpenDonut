@@ -19,7 +19,7 @@ Not done / not verified on hardware:
 - No mainline boot attempted. UART0 verified: TM59 TX / TM60 RX, 1.8 V, 921600; preloader/LK/kaeru log readable (docs/boot-chain.md).
 - `fastboot getvar all` captured (docs/boot-chain.md). Whether kaeru allows `fastboot boot` is unknown.
 - Preloader-handshake recovery path (`boot-recovery.sh`) not yet tested by the user.
-- LK DTB selection key, 0x40080000 alignment, IS31FL3236 SDB polarity, GPIO107 semantics on mainline, I2S0/I2S3 roles.
+- 0x40080000 alignment, IS31FL3236 SDB polarity, GPIO107 semantics on mainline, I2S0/I2S3 roles.
 
 ## Plan
 
@@ -48,7 +48,7 @@ Bring-up uses `fastboot boot` from RAM if kaeru allows it; Fire OS stays in boot
 8. Userspace: rootfs on system_a/b, initramfs slot logic, MACs/cal from `/proc/device-tree/idme`, HA satellite (ESPHome-protocol / Linux Voice Assistant; confirm current OHF project), PipeWire WebRTC AEC with the AWB reference.
 9. Vproc: check RT5738 vs rt5739 register compatibility before any cpufreq.
 
-First-boot failure triage: (1) LK rejects/ignores the DTB (selection key), (2) kernel load address alignment, (3) console on the wrong port (check pstore at `/sys/fs/pstore` on next boot), (4) decompressed Image too large (pack-boot.sh guards).
+First-boot failure triage: (1) LK rejects/ignores the DTB (selection is by root compatible, verified; ours matches), (2) kernel load address alignment, (3) console on the wrong port (check pstore at `/sys/fs/pstore` on next boot), (4) decompressed Image too large (pack-boot.sh guards).
 
 ## Build
 
