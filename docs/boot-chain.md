@@ -1,0 +1,60 @@
+# donut boot chain
+
+## Chain
+
+BootROM -> preloader (mmcblk0boot0) -> TEE -> LK (lk_a) -> kaeru (expdb; unlock payload) -> kernel from boot_a / boot_b, or swdl as recovery.
+
+- LK and TEE are stock bytes; kaeru lives in expdb [firebreak donut simulator].
+- swdl holds TWRP; kaeru boots it as recovery; `fastboot flash recovery` writes swdl.
+- Preloader USB (0e8d:2000) accepts a boot-mode handshake before LK runs: `FACTFACT` -> fastboot, `FACTORYM` -> recovery (kamakiri kit's boot-fastboot.sh / boot-recovery.sh). Fastboot enumerates as 0bb4:0c01.
+- `bootonce-bootloader` / `boot-recovery` in the misc BCB (offset 0, 32-byte command) also select fastboot/recovery. `adb reboot bootloader` does not work on donut.
+
+## boot.img (stock boot_a, verified)
+
+Header v0, pagesize 2048, base 0x40000000:
+
+| Field | Offset | Absolute |
+|---|---|---|
+| kernel | 0x00080000 | 0x40080000 |
+| ramdisk | 0x04000000 | 0x44000000 |
+| second | 0x00f00000 | 0x40f00000 |
+| tags (DTB) | 0x0e000000 | 0x4e000000 |
+
+Stock cmdline: `bootopt=64S3,32N2,64N2 ...`. Keep `bootopt=64S3,32N2,64N2`: MTK LK uses it to enter the kernel in AArch64.
+
+## Kernel blob format (verified byte-for-byte against stock)
+
+```
+0x000  u32 LE 0x58881688        MTK image magic
+0x004  u32 LE size              gzip Image + all appended DTBs
+0x008  "KERNEL", NUL-padded to 32 bytes
+0x028  0xFF padding to 0x200
+0x200  Image.gz, then DTB(s) back to back
+```
+
+Stock carries 5 appended DTBs (Proto, HVT, EVT, DVT, PVT); LK chose PVT. Selection key (model vs compatible vs board_id) is unknown, so the mainline DTS keeps `model = "Amazon Donut PVT"` and `compatible = "amzn,donut-pvt", "amzn,donut", ...`.
+
+## LK fixups to the DTB (appended PVT vs live /proc/device-tree)
+
+- `/model` overwritten with "MT8167B".
+- `/memory` reg trimmed 0x20000000 -> 0x1F9C0000.
+- `/chosen/bootargs` replaced; `atag,*` props added; no initrd props seen on stock boot.
+- `/idme` node injected with all IDME values (`/proc/device-tree/idme/<key>/value`): use this for MACs and calibration.
+
+## Cmdline LK builds
+
+`console=tty0 console=ttyMT0,921600n1 earlycon=uart8250,mmio32,0x11005000 vmalloc=496M androidboot.* <boot.img cmdline> ... rootwait ro init=/init skip_initramfs root=/dev/dm-0 dm="..." printk.disable_uart=1 leds-is31fl3236.ledcalibparams=... androidboot.serialno=...`
+
+- LK's `root=` comes after the boot.img cmdline and wins; hence the built-in initramfs.
+- `skip_initramfs`, `dm=`, `printk.disable_uart` are Android/MTK-only; mainline ignores them.
+- Our `console=ttyS0` is after LK's console= args, so it becomes /dev/console.
+
+## Memory constraints
+
+- BL31 reserved at 0x43000000 (0x30000). Decompressed Image (incl. BSS) from 0x40080000 must end below it: ~47 MiB. pack-boot.sh checks the arm64 header image_size.
+- ram_console 0x44400000, pstore 0x44410000 (0xe0000), minirdump 0x444f0000. A ramdisk at 0x44000000 must stay < 4 MiB; TECHO5 reports larger initramfs at that address never boots and moved theirs to 0x43478000.
+- 0x40080000 is not 2 MiB aligned; expected fine on current arm64, unverified with this LK.
+
+## A/B slot control
+
+Not found yet. misc offset 0x800 is zero (no `BCAB`), GPT attributes are zero. LK has "Boot Ctrl" strings (priority/tries/successful per slot) and writes GPT entries when setting a slot, but this unit has never switched slots, so LK defaults to `_a`. Current plan avoids LK slot control entirely (see HANDOFF.md).

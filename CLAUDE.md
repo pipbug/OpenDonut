@@ -1,0 +1,17 @@
+# NuEcho
+
+Mainline Linux + HA voice satellite for the Echo Dot 3rd gen (donut, MT8516). Start with HANDOFF.md; hardware facts in docs/.
+
+## Hard rules
+
+- Never write to: mmcblk0boot0 (preloader), mmcblk0boot1 (IDME), lk_a, lk_b, tee1, tee2, expdb (kaeru), kb, dkb, persist, or the GPT. Writable: boot_a, boot_b, system_a, system_b, userdata, cache, misc (BCB bytes only). swdl is TWRP; leave it unless the user asks.
+- Do not commit device dumps, IDME values (MACs, serial, `mac_sec`, RF cal), or anything from a live /proc/device-tree. The stock DTS files in reference/ are Amazon's factory trees and contain no per-unit data; keep it that way.
+- The kamakiri-donut kit is all-rights-reserved: never commit, wrap, port or script it. Its bootrom/unbrick procedure lives in its XDA thread; do not derive steps from its code. Using its boot-fastboot.sh / boot-recovery.sh as-is is fine.
+- Tag hardware claims in docs as verified, stock-dt, techo5, mainline, or inferred.
+
+## Conventions
+
+- Kernel target: v7.3.7. DTS must build with `cpp -nostdinc -undef -D__DTS__ -x assembler-with-cpp -I include -I arch/arm64/boot/dts/mediatek` + `dtc` with no warnings.
+- New peripherals land `status = "disabled"` until probed on hardware.
+- Boot images only via tools/pack-boot.sh (MTK header, v0 header, stock offsets, `bootopt=64S3,32N2,64N2`).
+- Test kernels with `fastboot boot` before flashing anything.

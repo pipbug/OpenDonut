@@ -1,0 +1,13 @@
+#!/bin/busybox sh
+# Stage 1 donut initramfs: get a shell on UART0, keep eMMC untouched.
+/bin/busybox --install -s /bin
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs devtmpfs /dev 2>/dev/null
+mount -t pstore pstore /sys/fs/pstore 2>/dev/null
+
+echo "donut: mainline $(uname -r) up" > /dev/kmsg
+echo "board: $(cat /proc/device-tree/model 2>/dev/null)" > /dev/kmsg
+
+# console is ttyS0 if LK's console= args didn't win; fall back to it explicitly
+exec setsid cttyhack sh -l </dev/ttyS0 >/dev/ttyS0 2>&1

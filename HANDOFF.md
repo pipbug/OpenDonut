@@ -1,0 +1,66 @@
+# NuEcho handoff (2026-11-30)
+
+Goal: Echo Dot 3rd gen (D9N29T, "donut", MT8516) as a Home Assistant voice satellite on a mainline kernel (target v7.3.7) with our own userspace. Fire OS and Amazon's 4.4.22 kernel are to be removed entirely; TWRP stays in swdl.
+
+Read `docs/hardware.md` and `docs/boot-chain.md` first. `reference/stock-dts/` holds Amazon's factory DTBs (decompiled, no per-unit data).
+
+## State
+
+Done:
+- Device unlocked (kamakiri-donut + kaeru), TWRP in swdl, root adb in TWRP.
+- Full eMMC backup verified (user's machine, not in repo): mmcblk0, boot0, boot1 (IDME) all hash-matched. `tools/backup.sh`.
+- Stock DTB, boot.img header, kernel blob format, and LK DTB fixups analysed (docs/boot-chain.md).
+- Stage 1 board DTS `kernel/dts/mt8516-amazon-donut.dts`: compiles against v7.3.7 headers with no warnings. Never booted.
+- `kernel/donut.config` fragment (Kconfig symbols verified to exist in 7.3.7). Never built.
+- `tools/pack-boot.sh`: MTK header + mkbootimg v0 with stock offsets. Header generator reproduces the stock header byte-for-byte. Never run end to end.
+- Minimal busybox initramfs (`initramfs/`), built into the kernel.
+
+Not done / not verified on hardware:
+- No mainline boot attempted. UART0 pads not located yet (user is hooking up).
+- `fastboot getvar all` and whether kaeru allows `fastboot boot` are unknown.
+- Preloader-handshake recovery path (`boot-recovery.sh`) not yet tested by the user.
+- LK DTB selection key, 0x40080000 alignment, IS31FL3236 SDB polarity, GPIO107 semantics on mainline, I2S0/I2S3 roles.
+
+## Plan
+
+Partition use (agreed with user):
+
+| Partition | Use |
+|---|---|
+| boot_a | mainline kernel (LK boots _a while slot control is uninitialised) |
+| boot_b | known-good kernel copy; restored over boot_a from TWRP if needed |
+| system_a/b | rootfs A/B, selected by our initramfs with our own tries/successful state |
+| userdata | persistent data + A/B state |
+| swdl | TWRP, untouched |
+| misc | BCB only (`boot-recovery` / `bootonce-bootloader`) |
+
+Bring-up uses `fastboot boot` from RAM if kaeru allows it; Fire OS stays in boot_a until Linux is proven and the recovery path is tested.
+
+## Next tasks, in order
+
+1. With user: UART0 TX pad (GPIO63), `fastboot getvar all`, test `boot-recovery.sh` once.
+2. Build 7.3.7 with defconfig + `kernel/donut.config`, pack, `fastboot boot`. Iterate on the DTS until shell on ttyS0 (see failure order below).
+3. Enable eMMC HS200 (`mmc-hs200-1_8v`, max-frequency 200 MHz) once HS52 is stable.
+4. Stage 2: enable i2c0/i2c2; probe TAS2770, IS31FL3236 (add led@N children, offset 3, 12 RGB clockwise), OPT3001/TSL2572; patch tlv320adc3xxx for a shared reset GPIO (GPIOD_FLAGS_BIT_NONEXCLUSIVE) or make it optional.
+5. Bluetooth: btmtksdio on mmc2 + `mediatek/mt7668pr2h.bin`.
+6. Audio: port MT8516 AFE (start from BayLibre 2019 series and coral linux-mtk mt8167 AFE), machine driver for TAS2770 (I2S_8CH, 96 kHz S24_LE) + 2x ADC3101 (TDM_RX, 4 ch) + AWB loopback for echo reference. Internal codec/jack later.
+7. Wi-Fi: decide between porting the vendor MT7668 driver (coral mt7668-wifi-mod) to 7.3 or another route. Biggest open item.
+8. Userspace: rootfs on system_a/b, initramfs slot logic, MACs/cal from `/proc/device-tree/idme`, HA satellite (ESPHome-protocol / Linux Voice Assistant; confirm current OHF project), PipeWire WebRTC AEC with the AWB reference.
+9. Vproc: check RT5738 vs rt5739 register compatibility before any cpufreq.
+
+First-boot failure triage: (1) LK rejects/ignores the DTB (selection key), (2) kernel load address alignment, (3) console on the wrong port (check pstore at `/sys/fs/pstore` on next boot), (4) decompressed Image too large (pack-boot.sh guards).
+
+## Build
+
+```sh
+cd linux-7.3.7
+ln -s /path/to/nuecho donut
+cp donut/kernel/dts/mt8516-amazon-donut.dts arch/arm64/boot/dts/mediatek/
+echo 'dtb-$(CONFIG_ARCH_MEDIATEK) += mt8516-amazon-donut.dtb' >> arch/arm64/boot/dts/mediatek/Makefile
+cp /path/to/busybox-static-aarch64 donut/initramfs/busybox
+make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- defconfig
+scripts/kconfig/merge_config.sh -m .config donut/kernel/donut.config
+make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- olddefconfig
+make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- -j"$(nproc)" Image mediatek/mt8516-amazon-donut.dtb
+donut/tools/pack-boot.sh arch/arm64/boot/Image arch/arm64/boot/dts/mediatek/mt8516-amazon-donut.dtb
+```

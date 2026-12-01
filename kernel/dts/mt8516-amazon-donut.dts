@@ -1,0 +1,412 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * Amazon Echo Dot 3rd gen (D9N29T, "donut"), PVT/DVT board.
+ * Derived from the stock Fire OS DTB (amzn,donut-pvt).
+ *
+ * Bring-up stage 1: CPU, RAM, UART0, eMMC, buttons, mute switch,
+ * Wi-Fi/BT power + SDIO bus. I2C peripherals present but disabled.
+ */
+
+/dts-v1/;
+
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/input/input.h>
+#include <dt-bindings/pinctrl/mt65xx.h>
+#include "mt8516.dtsi"
+
+/ {
+	/* LK matches the appended DTB on model/compatible; keep both stock strings */
+	model = "Amazon Donut PVT";
+	compatible = "amzn,donut-pvt", "amzn,donut", "mediatek,mt8516";
+
+	aliases {
+		serial0 = &uart0;
+		mmc0 = &mmc0;
+		mmc1 = &mmc2;
+	};
+
+	chosen {
+		/* LK replaces bootargs and adds /chosen/atag,* and /idme */
+		stdout-path = "serial0:921600n8";
+	};
+
+	/* LK patches reg (512 MiB minus TEE carve-out at top); stock name was memory@00000000 */
+	memory@40000000 {
+		device_type = "memory";
+		reg = <0 0x40000000 0 0x20000000>;
+	};
+
+	reserved-memory {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+
+		/* LK-owned debug regions (stock layout) */
+		ram_console@44400000 {
+			reg = <0 0x44400000 0 0x10000>;
+			no-map;
+		};
+
+		ramoops@44410000 {
+			compatible = "ramoops";
+			reg = <0 0x44410000 0 0xe0000>;
+			record-size = <0x20000>;
+			console-size = <0x40000>;
+			ftrace-size = <0>;
+			pmsg-size = <0x20000>;
+		};
+
+		minirdump@444f0000 {
+			reg = <0 0x444f0000 0 0x10000>;
+			no-map;
+		};
+	};
+
+	/* eMMC rails, always on (stock mmc_power / mmc_io) */
+	reg_mmc_3v3: regulator-mmc-3v3 {
+		compatible = "regulator-fixed";
+		regulator-name = "mmc_power";
+		regulator-min-microvolt = <3300000>;
+		regulator-max-microvolt = <3300000>;
+		regulator-always-on;
+	};
+
+	reg_mmc_1v8: regulator-mmc-1v8 {
+		compatible = "regulator-fixed";
+		regulator-name = "mmc_io";
+		regulator-min-microvolt = <1800000>;
+		regulator-max-microvolt = <1800000>;
+		regulator-always-on;
+	};
+
+	/* MT7668 PMU_EN on GPIO24; stock 500 ms settle */
+	reg_wifi_3v3: regulator-wifi-3v3 {
+		compatible = "regulator-fixed";
+		regulator-name = "sdio_fixed_3v3";
+		regulator-min-microvolt = <3300000>;
+		regulator-max-microvolt = <3300000>;
+		gpio = <&pio 24 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		startup-delay-us = <500000>;
+	};
+
+	/*
+	 * Vproc is an RT5738 on i2c1@0x57; no mainline driver. LK leaves it at
+	 * a working voltage. No cpufreq until a driver exists or it is proven
+	 * compatible with rt5739.
+	 */
+
+	gpio-keys {
+		compatible = "gpio-keys";
+		pinctrl-names = "default";
+		pinctrl-0 = <&gpio_keys_pins>;
+
+		key-volume-up {
+			label = "volume_up";
+			gpios = <&pio 7 GPIO_ACTIVE_LOW>;
+			linux,code = <KEY_VOLUMEUP>;
+			debounce-interval = <50>;
+			wakeup-source;
+		};
+
+		key-volume-down {
+			label = "volume_down";
+			gpios = <&pio 12 GPIO_ACTIVE_LOW>;
+			linux,code = <KEY_VOLUMEDOWN>;
+			debounce-interval = <50>;
+			wakeup-source;
+		};
+
+		key-action {
+			label = "action";
+			gpios = <&pio 42 GPIO_ACTIVE_LOW>;
+			linux,code = <KEY_PROPS>;	/* stock code 0x8a */
+			debounce-interval = <50>;
+			wakeup-source;
+		};
+
+		/*
+		 * Hardware mic-mute state (stock gpio-privacy state-gpios).
+		 * GPIO107 (stock enable-gpio) is the software mute request:
+		 * it can force mute on, only the button clears it. Leave it to
+		 * userspace via gpiod (pin 107, active-low).
+		 */
+		switch-mic-mute {
+			label = "mic_mute";
+			gpios = <&pio 108 GPIO_ACTIVE_LOW>;
+			linux,input-type = <EV_SW>;
+			linux,code = <SW_MUTE_DEVICE>;
+			debounce-interval = <200>;
+			wakeup-source;
+		};
+	};
+};
+
+&pwrap {
+	status = "disabled";	/* no PMIC on this board */
+};
+
+&uart0 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&uart0_pins>;
+	status = "okay";
+};
+
+/* eMMC: stock is HS200 @ 200 MHz; start at HS52, add hs200 once stable */
+&mmc0 {
+	pinctrl-names = "default", "state_uhs";
+	pinctrl-0 = <&mmc0_pins_default>;
+	pinctrl-1 = <&mmc0_pins_uhs>;
+	bus-width = <8>;
+	max-frequency = <52000000>;
+	cap-mmc-highspeed;
+	/* mmc-hs200-1_8v; */
+	cap-mmc-hw-reset;
+	vmmc-supply = <&reg_mmc_3v3>;
+	vqmmc-supply = <&reg_mmc_1v8>;
+	non-removable;
+	status = "okay";
+};
+
+/* MT7668 SDIO (Wi-Fi func 1, BT func 2; BT handled by btmtksdio) */
+&mmc2 {
+	pinctrl-names = "default", "state_uhs";
+	pinctrl-0 = <&mmc2_pins_default>;
+	pinctrl-1 = <&mmc2_pins_uhs>;
+	bus-width = <4>;
+	max-frequency = <200000000>;
+	cap-sd-highspeed;
+	sd-uhs-sdr50;
+	sd-uhs-sdr104;
+	cap-sdio-irq;
+	keep-power-in-suspend;
+	non-removable;
+	vmmc-supply = <&reg_wifi_3v3>;
+	vqmmc-supply = <&reg_mmc_1v8>;
+	status = "okay";
+};
+
+&i2c0 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&i2c0_pins>;
+	clock-frequency = <400000>;
+	status = "disabled";	/* stage 2 */
+
+	/*
+	 * Mic ADCs: 2x TLV320ADC3101 (stock DT mislabels them aic3101),
+	 * 4 analog mics over TDM into TDM_RX (GPIO101-103), S32 w/ 24 valid bits.
+	 */
+	adc@18 {
+		compatible = "ti,tlv320adc3101";
+		reg = <0x18>;
+		reset-gpios = <&pio 2 GPIO_ACTIVE_LOW>;	/* shared with adc@1a */
+		#sound-dai-cells = <0>;
+		status = "disabled";
+	};
+
+	/*
+	 * tlv320adc3xxx requires a reset GPIO and claims it exclusively, so the
+	 * second instance needs a driver patch (GPIOD_FLAGS_BIT_NONEXCLUSIVE).
+	 */
+	adc@1a {
+		compatible = "ti,tlv320adc3101";
+		reg = <0x1a>;
+		reset-gpios = <&pio 2 GPIO_ACTIVE_LOW>;
+		#sound-dai-cells = <0>;
+		status = "disabled";
+	};
+
+	/*
+	 * LED ring: 12 RGB, clockwise, segment 0 between vol-down and mute.
+	 * SDB on GPIO4, stock flags active-low: verify polarity.
+	 */
+	led-controller@3f {
+		compatible = "issi,is31fl3236";
+		reg = <0x3f>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+		status = "disabled";
+		/* stock channel-offset = 3; populate led@N after probing */
+	};
+
+	light-sensor@44 {
+		compatible = "ti,opt3001";
+		reg = <0x44>;
+		status = "disabled";
+	};
+
+	light-sensor@39 {
+		compatible = "amstaos,tsl2572";
+		reg = <0x39>;
+		status = "disabled";	/* board variant of opt3001; probe one */
+	};
+};
+
+&i2c1 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&i2c1_pins>;
+	clock-frequency = <400000>;
+	status = "disabled";	/* RT5738 Vproc only; leave alone */
+};
+
+&i2c2 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&i2c2_pins>;
+	clock-frequency = <400000>;
+	status = "disabled";	/* stage 2 */
+
+	/* Speaker amp, I2S_8CH out (GPIO25/55-57). Stock: S24_LE @ 96 kHz; 48 kHz gives HF static */
+	amplifier@44 {
+		compatible = "ti,tas2770";
+		reg = <0x44>;
+		reset-gpios = <&pio 10 GPIO_ACTIVE_HIGH>;
+		interrupt-parent = <&pio>;
+		interrupts = <9 IRQ_TYPE_LEVEL_LOW>;
+		#sound-dai-cells = <0>;
+		status = "disabled";
+	};
+};
+
+&pio {
+	uart0_pins: uart0-pins {
+		pins-rx {
+			pinmux = <MT8516_PIN_62_URXD0__FUNC_URXD0>;
+			input-enable;
+			bias-pull-up;
+		};
+		pins-tx {
+			pinmux = <MT8516_PIN_63_UTXD0__FUNC_UTXD0>;
+		};
+	};
+
+	gpio_keys_pins: gpio-keys-pins {
+		pins-keys {
+			pinmux = <MT8516_PIN_7_EINT7__FUNC_GPIO7>,
+				 <MT8516_PIN_12_EINT12__FUNC_GPIO12>,
+				 <MT8516_PIN_42_KPCOL0__FUNC_GPIO42>,
+				 <MT8516_PIN_108_MSDC1_DAT2__FUNC_GPIO108>;
+			input-enable;
+			bias-pull-up;
+		};
+	};
+
+	i2c0_pins: i2c0-pins {
+		pins-i2c {
+			pinmux = <MT8516_PIN_58_SDA0__FUNC_SDA0_0>,
+				 <MT8516_PIN_59_SCL0__FUNC_SCL0_0>;
+			bias-disable;
+		};
+	};
+
+	i2c1_pins: i2c1-pins {
+		pins-i2c {
+			pinmux = <MT8516_PIN_52_SDA1__FUNC_SDA1_0>,
+				 <MT8516_PIN_53_SCL1__FUNC_SCL1_0>;
+			bias-disable;
+		};
+	};
+
+	i2c2_pins: i2c2-pins {
+		pins-i2c {
+			pinmux = <MT8516_PIN_60_SDA2__FUNC_SDA2_0>,
+				 <MT8516_PIN_61_SCL2__FUNC_SCL2_0>;
+			bias-disable;
+		};
+	};
+
+	mmc0_pins_default: mmc0-default-pins {
+		pins-cmd-dat {
+			pinmux = <MT8516_PIN_120_MSDC0_DAT0__FUNC_MSDC0_DAT0>,
+				 <MT8516_PIN_119_MSDC0_DAT1__FUNC_MSDC0_DAT1>,
+				 <MT8516_PIN_118_MSDC0_DAT2__FUNC_MSDC0_DAT2>,
+				 <MT8516_PIN_117_MSDC0_DAT3__FUNC_MSDC0_DAT3>,
+				 <MT8516_PIN_113_MSDC0_DAT4__FUNC_MSDC0_DAT4>,
+				 <MT8516_PIN_112_MSDC0_DAT5__FUNC_MSDC0_DAT5>,
+				 <MT8516_PIN_111_MSDC0_DAT6__FUNC_MSDC0_DAT6>,
+				 <MT8516_PIN_110_MSDC0_DAT7__FUNC_MSDC0_DAT7>,
+				 <MT8516_PIN_115_MSDC0_CMD__FUNC_MSDC0_CMD>;
+			input-enable;
+			bias-pull-up;
+		};
+		pins-clk {
+			pinmux = <MT8516_PIN_116_MSDC0_CLK__FUNC_MSDC0_CLK>;
+			bias-pull-down;
+		};
+		pins-rst {
+			pinmux = <MT8516_PIN_114_MSDC0_RSTB__FUNC_MSDC0_RSTB>;
+			bias-pull-up;
+		};
+	};
+
+	mmc0_pins_uhs: mmc0-uhs-pins {
+		pins-cmd-dat {
+			pinmux = <MT8516_PIN_120_MSDC0_DAT0__FUNC_MSDC0_DAT0>,
+				 <MT8516_PIN_119_MSDC0_DAT1__FUNC_MSDC0_DAT1>,
+				 <MT8516_PIN_118_MSDC0_DAT2__FUNC_MSDC0_DAT2>,
+				 <MT8516_PIN_117_MSDC0_DAT3__FUNC_MSDC0_DAT3>,
+				 <MT8516_PIN_113_MSDC0_DAT4__FUNC_MSDC0_DAT4>,
+				 <MT8516_PIN_112_MSDC0_DAT5__FUNC_MSDC0_DAT5>,
+				 <MT8516_PIN_111_MSDC0_DAT6__FUNC_MSDC0_DAT6>,
+				 <MT8516_PIN_110_MSDC0_DAT7__FUNC_MSDC0_DAT7>,
+				 <MT8516_PIN_115_MSDC0_CMD__FUNC_MSDC0_CMD>;
+			input-enable;
+			drive-strength = <MTK_DRIVE_6mA>;
+			bias-pull-up = <MTK_PUPD_SET_R1R0_01>;
+		};
+		pins-clk {
+			pinmux = <MT8516_PIN_116_MSDC0_CLK__FUNC_MSDC0_CLK>;
+			drive-strength = <MTK_DRIVE_8mA>;
+			bias-pull-down = <MTK_PUPD_SET_R1R0_10>;
+		};
+		pins-rst {
+			pinmux = <MT8516_PIN_114_MSDC0_RSTB__FUNC_MSDC0_RSTB>;
+			bias-pull-up;
+		};
+	};
+
+	mmc2_pins_default: mmc2-default-pins {
+		pins-cmd-dat {
+			pinmux = <MT8516_PIN_70_MSDC2_DAT0__FUNC_MSDC2_DAT0>,
+				 <MT8516_PIN_71_MSDC2_DAT1__FUNC_MSDC2_DAT1>,
+				 <MT8516_PIN_72_MSDC2_DAT2__FUNC_MSDC2_DAT2>,
+				 <MT8516_PIN_73_MSDC2_DAT3__FUNC_MSDC2_DAT3>,
+				 <MT8516_PIN_68_MSDC2_CMD__FUNC_MSDC2_CMD>;
+			input-enable;
+			drive-strength = <MTK_DRIVE_8mA>;
+			bias-pull-up = <MTK_PUPD_SET_R1R0_10>;
+		};
+		pins-clk {
+			pinmux = <MT8516_PIN_69_MSDC2_CLK__FUNC_MSDC2_CLK>;
+			drive-strength = <MTK_DRIVE_6mA>;
+			bias-pull-down = <MTK_PUPD_SET_R1R0_10>;
+		};
+	};
+
+	mmc2_pins_uhs: mmc2-uhs-pins {
+		pins-cmd-dat {
+			pinmux = <MT8516_PIN_70_MSDC2_DAT0__FUNC_MSDC2_DAT0>,
+				 <MT8516_PIN_71_MSDC2_DAT1__FUNC_MSDC2_DAT1>,
+				 <MT8516_PIN_72_MSDC2_DAT2__FUNC_MSDC2_DAT2>,
+				 <MT8516_PIN_73_MSDC2_DAT3__FUNC_MSDC2_DAT3>,
+				 <MT8516_PIN_68_MSDC2_CMD__FUNC_MSDC2_CMD>;
+			input-enable;
+			drive-strength = <MTK_DRIVE_8mA>;
+			bias-pull-up = <MTK_PUPD_SET_R1R0_10>;
+		};
+		pins-clk {
+			pinmux = <MT8516_PIN_69_MSDC2_CLK__FUNC_MSDC2_CLK>;
+			drive-strength = <MTK_DRIVE_6mA>;
+			bias-pull-down = <MTK_PUPD_SET_R1R0_10>;
+		};
+	};
+
+	/*
+	 * Stage 3 audio pinmux (decoded from stock "audiodefault"):
+	 *   I2S_8CH out: GPIO25 MCK, GPIO55 DO1, GPIO56 LRCK, GPIO57 BCK  -> TAS2770
+	 *   TDM_RX in:   GPIO101 BCK, GPIO102 LRCK, GPIO103 DI           -> 2x AIC3101
+	 *   I2S0 in:     GPIO36 BCK, GPIO37 LRCK, GPIO38 DI  (function unknown)
+	 *   I2S3 out:    GPIO20 DO                          (function unknown)
+	 * Echo reference is internal AFE loopback (DL1 -> AWB), not a pin.
+	 * Headphone jack is the SoC's internal codec (ADDA) + ACCDET.
+	 */
+};

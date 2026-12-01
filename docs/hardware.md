@@ -1,0 +1,68 @@
+# Echo Dot 3rd gen (donut) hardware
+
+Unit: D9N29T, PVT board (DVT tree is identical apart from model/compatible).
+Tags: **[stock-dt]** read from Amazon's DTB, **[techo5]** from TECHO5's hardware-donut.md, **[mainline]** checked in v7.3.7 source, **[inferred]** not verified.
+
+## SoC and power
+
+| Item | Detail | Source |
+|---|---|---|
+| SoC | MT8516 (vendor DT calls it MT8167B, cores listed as A53; mainline mt8516.dtsi uses A35) | stock-dt, mainline |
+| RAM | 512 MiB at 0x40000000; LK trims to 0x1F9C0000 (TEE carve-out at top) | stock-dt |
+| PMIC | none; `pwrap` disabled in stock DT. Discrete regulators only | stock-dt |
+| Vproc | RT5738 @ i2c1 0x57 (HVT used TPS62361 @ 0x60). No mainline driver (only rt5733/rt5739/rt5759) | stock-dt, mainline |
+| Rails | fixed: mmc 3.3 V, mmc_io 1.8 V, core 1.15 V; Wi-Fi 3.3 V gated by GPIO24 (500 ms settle) | stock-dt |
+
+## Buses and devices
+
+| Bus | Addr | Device | Mainline driver | Notes |
+|---|---|---|---|---|
+| i2c0 | 0x18 | TLV320ADC3101 (DT says aic3101) | tlv320adc3xxx | reset GPIO2, shared with 0x1a [stock-dt, techo5] |
+| i2c0 | 0x1a | TLV320ADC3101 | tlv320adc3xxx | driver claims reset GPIO exclusively: needs NONEXCLUSIVE patch |
+| i2c0 | 0x3f | IS31FL3236 LED driver | leds-is31fl32xx | SDB GPIO4, stock flag active-low [unverified polarity]; channel-offset 3 |
+| i2c0 | 0x44 | OPT3001 ALS | opt3001 | board variant |
+| i2c0 | 0x39 | TSL2572 ALS | tsl2772 | TECHO5 reports tsl2572 on their unit |
+| i2c1 | 0x57 | RT5738 Vproc | none | leave bus disabled |
+| i2c2 | 0x44 | TAS2770 amp | tas2770 | reset GPIO10, IRQ GPIO9 |
+| msdc0 | - | eMMC 4 GB, 8-bit, HS200 1.8 V in stock | mtk-sd | |
+| msdc2 | - | MT7668 SDIO (Wi-Fi + BT) | BT: btmtksdio (lists 0x7668). Wi-Fi: none | EINT GPIO71 (DAT1) |
+| usb0 | - | musb, D-/D+ on TM4/TM5, GND TM1/TM3 | musb mediatek glue | no VBUS drive |
+| uart0 | 0x11005000 | console, GPIO62 RX / GPIO63 TX, 921600 | 8250_mtk | pads not documented yet |
+
+## GPIOs
+
+| GPIO | Function | Polarity | Source |
+|---|---|---|---|
+| 2 | ADC3101 reset/enable (both) | stock flag 0 | stock-dt |
+| 4 | IS31FL3236 SDB | stock flag 1 (active-low), unverified | stock-dt |
+| 7 | volume up (KEY_VOLUMEUP) | active-low | stock-dt |
+| 9 | TAS2770 IRQ | | stock-dt |
+| 10 | TAS2770 reset | | stock-dt |
+| 12 | volume down | active-low | stock-dt |
+| 24 | MT7668 PMU_EN / Wi-Fi 3.3 V | active-high | stock-dt |
+| 41 | USB IDDIG | | stock-dt |
+| 42 | action button (stock code 138) | active-low | stock-dt, techo5 |
+| 107 | mic mute request: software can force mute on, only the button clears it | active-low | stock-dt, techo5 |
+| 108 | mic mute state (SW_MUTE_DEVICE) | active-low | stock-dt, techo5 |
+
+## Audio
+
+Decoded from stock `audiodefault` pinmux against mt8516-pinfunc.h:
+
+| Pins | Function | Peer |
+|---|---|---|
+| 25, 55, 56, 57 | I2S_8CH MCK, DO1, LRCK, BCK | TAS2770 [inferred from techo5 "amp on I2S"] |
+| 101, 102, 103 | TDM_RX BCK, LRCK, DI | 2x ADC3101, 4 mics [techo5: TDM, S32 w/ 24 bits] |
+| 36, 37, 38 | I2S0 BCK, LRCK, DI | unknown |
+| 20 | I2S3 DO | unknown |
+
+- Echo reference: AFE internal loopback DL1 -> AWB (`DL1_AWB_Record`) [techo5]. Needs the AFE driver; not a pin.
+- Speaker: DL1 96 kHz to TAS2770; 48 kHz gives HF static; plays S24_LE, silent on S32_LE [techo5].
+- Headphone jack: SoC internal codec (ADDA) + ACCDET; rejects 96 kHz [techo5].
+- Mainline 7.3.7 has no MT8516/MT8167 AFE, machine or internal-codec driver [mainline]. BayLibre posted an MT8516 AFE series in 2019; not merged.
+- LED ring: 12 RGB, clockwise, segment 0 between vol-down and mute [techo5].
+
+## Storage (GPT, 16 entries, no recovery partition)
+
+kb, dkb, lk_a, tee1, lk_b, tee2, expdb, misc (p8), persist (p9), boot_a/boot_b (p10/p11), swdl (p12, 32 MB), system_a/system_b (p13/p14), cache (p15, 32 MB), userdata (p16, 1.5 GB).
+Preloader in mmcblk0boot0; IDME in mmcblk0boot1 (MACs, Wi-Fi/BT RF cal, mic/LED cal, serial). GPT attribute bits are all zero on this unit.

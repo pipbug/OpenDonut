@@ -1,0 +1,14 @@
+# Device dumps contain IDME (MACs, serial, RF cal) and account data
+*.img
+*.bin
+*.dtb
+donut-backup-*/
+backup.log
+SHA256SUMS
+
+# Third-party unlock kit: all rights reserved, do not commit
+kamakiri*/
+*.zip
+
+initramfs/busybox
+out/
