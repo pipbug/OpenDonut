@@ -6,7 +6,10 @@ BootROM -> preloader (mmcblk0boot0) -> TEE -> LK (lk_a) -> kaeru (expdb; unlock 
 
 - LK and TEE are stock bytes; kaeru lives in expdb [firebreak donut simulator].
 - swdl holds TWRP; kaeru boots it as recovery; `fastboot flash recovery` writes swdl.
-- Preloader USB (0e8d:2000) accepts a boot-mode handshake before LK runs: `FACTFACT` -> fastboot, `FACTORYM` -> recovery (kamakiri kit's boot-fastboot.sh / boot-recovery.sh). Fastboot enumerates as 0bb4:0c01.
+- Preloader USB (0e8d:2000) accepts a boot-mode handshake before LK runs (kamakiri kit's boot-fastboot.sh sends `FACTFACT`, boot-recovery.sh sends `FACTORYM`). Fastboot enumerates as 0bb4:0c01, product "Android", manufacturer "MediaTek".
+  - 2026-11-30 [verified]: `FACTORYM` from macOS put the unit in kaeru fastboot (0bb4:0c01, `boot-reason: Factory`), not TWRP. LED ring showed a spinning rainbow. Whether `FACTORYM` ever reaches recovery on this unit is unconfirmed; `FACTFACT` not yet tested.
+- Fastboot `getvar all` [verified]: `kaeru-version: 2.0.0`, `unlock_status: true`, `secure: yes`, `current-slot: a`, `slot-count: 2`, `max-download-size: 0x8000000` (128 MiB), lk_build 20230407, pl_build 20180802. Partition sizes: boot_a/b 16 MiB, system_a/b 1 GiB, swdl 32 MiB, misc 512 KiB, cache 32 MiB.
+- Host notes [verified]: kit runs unmodified on macOS (Apple Silicon, system python3 3.9, pyusb 1.3.1, Homebrew libusb 1.0.30) with `sudo` (needed to detach the CDC driver). `sudo` keeps HOME, so user-site pyusb is found. Use `ioreg -p IOUSB` or `system_profiler SPUSBHostDataType`; `SPUSBDataType` is empty on current macOS.
 - `bootonce-bootloader` / `boot-recovery` in the misc BCB (offset 0, 32-byte command) also select fastboot/recovery. `adb reboot bootloader` does not work on donut.
 
 ## boot.img (stock boot_a, verified)
