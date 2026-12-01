@@ -16,8 +16,8 @@ Done:
 - Minimal busybox initramfs (`initramfs/`), built into the kernel.
 
 Not done / not verified on hardware:
-- No mainline boot attempted. UART0 pads not located yet (user is hooking up).
-- `fastboot getvar all` and whether kaeru allows `fastboot boot` are unknown.
+- No mainline boot attempted. UART0 verified: TM59 TX / TM60 RX, 1.8 V, 921600; preloader/LK/kaeru log readable (docs/boot-chain.md).
+- `fastboot getvar all` captured (docs/boot-chain.md). Whether kaeru allows `fastboot boot` is unknown.
 - Preloader-handshake recovery path (`boot-recovery.sh`) not yet tested by the user.
 - LK DTB selection key, 0x40080000 alignment, IS31FL3236 SDB polarity, GPIO107 semantics on mainline, I2S0/I2S3 roles.
 

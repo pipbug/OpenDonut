@@ -10,6 +10,11 @@ BootROM -> preloader (mmcblk0boot0) -> TEE -> LK (lk_a) -> kaeru (expdb; unlock 
   - 2026-11-30 [verified]: `FACTORYM` from macOS put the unit in kaeru fastboot (0bb4:0c01, `boot-reason: Factory`), not TWRP. LED ring showed a spinning rainbow. Whether `FACTORYM` ever reaches recovery on this unit is unconfirmed; `FACTFACT` not yet tested.
 - Fastboot `getvar all` [verified]: `kaeru-version: 2.0.0`, `unlock_status: true`, `secure: yes`, `current-slot: a`, `slot-count: 2`, `max-download-size: 0x8000000` (128 MiB), lk_build 20230407, pl_build 20180802. Partition sizes: boot_a/b 16 MiB, system_a/b 1 GiB, swdl 32 MiB, misc 512 KiB, cache 32 MiB.
 - Host notes [verified]: kit runs unmodified on macOS (Apple Silicon, system python3 3.9, pyusb 1.3.1, Homebrew libusb 1.0.30) with `sudo` (needed to detach the CDC driver). `sudo` keeps HOME, so user-site pyusb is found. Use `ioreg -p IOUSB` or `system_profiler SPUSBHostDataType`; `SPUSBDataType` is empty on current macOS.
+- UART boot log [verified 2026-11-30, TM59 at 921600 8N1]: preloader, LK, kaeru and early kernel all print at 921600 from power-on (~400 bytes of 0x00/0x80 while rails ramp). Stock kernel output stops after `console [ttyMT0] enabled` (`printk.disable_uart=1`).
+  - Preloader loads lk_a to 0x41E00000, tee1 to 0x43001000; kaeru (PL payload) then reloads from expdb, TEE ends up at 0x5FA00000. ATF enters the kernel at **EL2**, 64-bit.
+  - kaeru late init reads volume keys and Uber, then a BCB (magic 0x42424100, ver 1) holding A/B slot state: slot A prio 15 / success 1, slot B prio 0. On-disk location of that BCB not yet identified.
+  - LK copies the kernel blob to 0x45000000, decompresses it to 0x40080000, ramdisk to 0x44000000, DTB at 0x4E000000 (`dtb_size = 0x80000`). It does not log which appended DTB it picked. It sets `model=MT8167B`, reports `mblock[0]` 0x40000000 + 0x1F9C0000, `max_clk_freq=1300000000` from efuse.
+  - LK's cmdline carries `earlycon=uart8250,mmio32,0x11005000`; mainline should give earlycon output from the first instruction with our kernel [inferred].
 - `bootonce-bootloader` / `boot-recovery` in the misc BCB (offset 0, 32-byte command) also select fastboot/recovery. `adb reboot bootloader` does not work on donut.
 
 ## boot.img (stock boot_a, verified)
@@ -60,4 +65,4 @@ Stock carries 5 appended DTBs (Proto, HVT, EVT, DVT, PVT); LK chose PVT. Selecti
 
 ## A/B slot control
 
-Not found yet. misc offset 0x800 is zero (no `BCAB`), GPT attributes are zero. LK has "Boot Ctrl" strings (priority/tries/successful per slot) and writes GPT entries when setting a slot, but this unit has never switched slots, so LK defaults to `_a`. Current plan avoids LK slot control entirely (see HANDOFF.md).
+kaeru logs a slot BCB (see UART boot log above); where it lives is not yet known. Before that log: misc offset 0x800 is zero (no `BCAB`), GPT attributes are zero. LK has "Boot Ctrl" strings (priority/tries/successful per slot) and writes GPT entries when setting a slot, but this unit has never switched slots, so LK defaults to `_a`. Current plan avoids LK slot control entirely (see HANDOFF.md).
