@@ -17,7 +17,7 @@ Done:
 
 Not done / not verified on hardware:
 - No mainline boot attempted. UART0 verified: TM59 TX / TM60 RX, 1.8 V, 921600; preloader/LK/kaeru log readable (docs/boot-chain.md).
-- `fastboot getvar all` captured (docs/boot-chain.md). Whether kaeru allows `fastboot boot` is unknown.
+- `fastboot getvar all` captured. kaeru has no `fastboot boot`; slot switching also swaps lk_a/lk_b in the preloader, so test kernels go to boot_a (docs/boot-chain.md).
 - Preloader-handshake recovery path (`boot-recovery.sh`) not yet tested by the user.
 - 0x40080000 alignment, IS31FL3236 SDB polarity, GPIO107 semantics on mainline, I2S0/I2S3 roles.
 

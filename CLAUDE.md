@@ -14,4 +14,4 @@ Mainline Linux + HA voice satellite for the Echo Dot 3rd gen (donut, MT8516). St
 - Kernel target: v7.3.7. DTS must build with `cpp -nostdinc -undef -D__DTS__ -x assembler-with-cpp -I include -I arch/arm64/boot/dts/mediatek` + `dtc` with no warnings.
 - New peripherals land `status = "disabled"` until probed on hardware.
 - Boot images only via tools/pack-boot.sh (MTK header, v0 header, stock offsets, `bootopt=64S3,32N2,64N2`).
-- Test kernels with `fastboot boot` before flashing anything.
+- kaeru has no `fastboot boot`: test kernels by flashing boot_a (rollback: stock boot_a from the backup via kaeru fastboot). Never switch slots to test (preloader then loads lk_b).

@@ -73,4 +73,8 @@ Stock carries 5 appended DTBs (Proto, HVT, EVT, DVT, PVT); LK chose PVT. Selecti
 
 ## A/B slot control
 
-kaeru logs a slot BCB (see UART boot log above); where it lives is not yet known. Before that log: misc offset 0x800 is zero (no `BCAB`), GPT attributes are zero. LK has "Boot Ctrl" strings (priority/tries/successful per slot) and writes GPT entries when setting a slot, but this unit has never switched slots, so LK defaults to `_a`. Current plan avoids LK slot control entirely (see HANDOFF.md).
+[verified 2026-11-30] Slot state lives in **misc at offset 0x360** (the AOSP `bootloader_message.slot_suffix` field): `00 41 42 42` (magic 0x42424100), version byte `01`, then one byte per slot (A then B; low nibble = priority, bit 7 = successful; stock A = `0x8f`, B = `0x00`). TWRP's `bcbtool [-f misc] dump|get|set|set_active` edits it; `set_active x` also zeroes the other slot.
+
+**Do not switch slots to test kernels.** With slot B active, the *preloader* read the same BCB (`active_slot is 1`) and loaded **lk_b** (and the matching TEE path) instead of lk_a, while LK still booted **boot_a**. Slot switching changes the bootloader stage, not the kernel; a bad lk_b would sit below kaeru and take out the Volume Up → TWRP path. Restored with `bcbtool set_active a` (misc first 4 KiB byte-identical to before). kaeru fastboot has no `boot` (RAM) command (`[unknown command]*[boot]*`), so kernels are tested by flashing boot_a with the backup copy as rollback.
+
+Earlier notes: misc offset 0x800 is zero (no `BCAB`), GPT attributes are zero. LK has "Boot Ctrl" strings (priority/tries/successful per slot) and writes GPT entries when setting a slot, but this unit has never switched slots, so LK defaults to `_a`. Current plan avoids LK slot control entirely (see HANDOFF.md).
