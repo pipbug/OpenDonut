@@ -56,4 +56,4 @@ mkbootimg --header_version 0 --pagesize 2048 \
   --cmdline "$CMDLINE" -o "$OUT"
 
 echo "wrote $OUT ($(stat -c %s "$OUT") bytes)"
-echo "test from RAM first: fastboot boot $OUT (enter fastboot via the kit's boot-fastboot.sh)"
+echo "flash: fastboot flash boot_a $OUT (kaeru has no fastboot boot; hold Volume Down at power-on)"
