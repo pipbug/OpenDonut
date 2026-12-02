@@ -12,6 +12,7 @@
 #include <dt-bindings/gpio/gpio.h>
 #include <dt-bindings/input/input.h>
 #include <dt-bindings/pinctrl/mt65xx.h>
+#include <dt-bindings/power/mt8167-power.h>
 #include "mt8516.dtsi"
 
 / {
@@ -156,6 +157,34 @@
 &cpu1 { /delete-property/ cpu-idle-states; };
 &cpu2 { /delete-property/ cpu-idle-states; };
 &cpu3 { /delete-property/ cpu-idle-states; };
+
+/*
+ * SCPSYS power domains, from mt8167.dtsi (stock calls this die MT8167B). LK leaves
+ * only DISP/MM powered (SPM PWR_STATUS 0x0000BE4C: bit 3 set; CONN, MFG, ISP, VDEC,
+ * MFG_2D/ASYNC off) [verified 2026-12-01]. Only MM is declared: the driver powers
+ * every declared domain on at probe, and the others need MFG/VDEC clocks that the
+ * mt8516 clock driver lacks. With no consumer, genpd powers MM off at late init.
+ * No clocks listed: CLK_TOP_SMI_MM exists only in the mt8167 clock driver.
+ */
+&{/soc} {
+	scpsys: syscon@10006000 {
+		compatible = "mediatek,mt8167-scpsys", "syscon", "simple-mfd";
+		reg = <0 0x10006000 0 0x1000>;
+
+		spm: power-controller {
+			compatible = "mediatek,mt8167-power-controller";
+			#address-cells = <1>;
+			#size-cells = <0>;
+			#power-domain-cells = <1>;
+
+			power-domain@MT8167_POWER_DOMAIN_MM {
+				reg = <MT8167_POWER_DOMAIN_MM>;
+				#power-domain-cells = <0>;
+				mediatek,infracfg = <&infracfg>;
+			};
+		};
+	};
+};
 
 &uart0 {
 	pinctrl-names = "default";

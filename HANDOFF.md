@@ -39,7 +39,7 @@ Bring-up uses `fastboot boot` from RAM if kaeru allows it; Fire OS stays in boot
 ## Next tasks, in order
 
 1. With user: UART0 TX pad (GPIO63), `fastboot getvar all`, test `boot-recovery.sh` once.
-2. Done: shell on ttyS0. Clock freeze and msdc2 `invalid index 176` fixed (kernel/patches/0001, 0002; candidates for upstream). Follow-ups: try mt8167.dtsi's SCPSYS power-domain controller (same die; would let genpd power off unused MM/VDEC/ISP/MFG domains); restore stock boot_b from backup; consider U-Boot chainload in boot_a to escape LK's inflate/size limits.
+2. Done: shell on ttyS0. Clock freeze and msdc2 `invalid index 176` fixed (kernel/patches/0001, 0002; candidates for upstream). MM power domain now off via SCPSYS (others were already off from LK; docs/hardware.md). Follow-ups: restore stock boot_b from backup; consider U-Boot chainload in boot_a to escape LK's inflate/size limits.
 3. Enable eMMC HS200 (`mmc-hs200-1_8v`, max-frequency 200 MHz) once HS52 is stable.
 4. Stage 2: enable i2c0/i2c2; probe TAS2770, IS31FL3236 (add led@N children, offset 3, 12 RGB clockwise), OPT3001/TSL2572; patch tlv320adc3xxx for a shared reset GPIO (GPIOD_FLAGS_BIT_NONEXCLUSIVE) or make it optional.
 5. Bluetooth: btmtksdio on mmc2 + `mediatek/mt7668pr2h.bin`.

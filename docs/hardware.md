@@ -12,6 +12,7 @@ Tags: **[stock-dt]** read from Amazon's DTB, **[techo5]** from TECHO5's hardware
 | PMIC | none; `pwrap` disabled in stock DT. Discrete regulators only | stock-dt |
 | Vproc | RT5738 @ i2c1 0x57 (HVT used TPS62361 @ 0x60). No mainline driver (only rt5733/rt5739/rt5759) | stock-dt, mainline |
 | Rails | fixed: mmc 3.3 V, mmc_io 1.8 V, core 1.15 V; Wi-Fi 3.3 V gated by GPIO24 (500 ms settle) | stock-dt |
+| Power domains | SCPSYS (mt8167 power controller). LK leaves only DISP/MM on (PWR_STATUS 0x0000BE4C); CONN/MFG/ISP/VDEC off. Board DTS declares MM only; genpd powers it off (PWR_STATUS 0x0000BE44, DIS_PWR_CON 0xFF12 incl. SRAM) with eMMC/SDIO unaffected [verified 2026-12-01]. Stock MM consumers are display/HDMI/SMI larb0 only; the AFE has no power-domain or IOMMU link [stock-dt] | verified, stock-dt |
 
 ## Buses and devices
 
