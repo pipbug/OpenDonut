@@ -1948,7 +1948,7 @@ static int mt8167_afe_tdm_in_prepare(struct snd_pcm_substream *substream,
 		clk_set_parent(afe->clocks[MT8167_CLK_I2S5_M_SEL], afe->clocks[MT8167_CLK_AUD2]);
 	}
 
-	bck = ((channels == 6 || channels == 4)
+	bck = ((channels == 6 || channels == 4) && !afe->tdm_in_exact_slots
 				? 8 : channels) * rate * bit_width;
 
 	mt8167_afe_dais_set_clks(afe, afe->clocks[MT8167_CLK_APLL12_DIV5],
@@ -1997,6 +1997,11 @@ static int mt8167_afe_tdm_in_prepare(struct snd_pcm_substream *substream,
 		val |= AFE_TDM_IN_CON1_DISABLE_CH23;
 		break;
 	case 4:
+		if (afe->tdm_in_exact_slots) {
+			/* 4 slots per frame, as Amazon's Echo Dot 3 runs it */
+			val |= AFE_TDM_IN_CON1_4CH_PER_SDATA;
+			break;
+		}
 		val |= AFE_TDM_IN_CON1_8CH_PER_SDATA;
 		val |= AFE_TDM_IN_CON1_DISABLE_CH67;
 		val |= AFE_TDM_IN_CON1_DISABLE_CH45;
@@ -3500,6 +3505,7 @@ static int mt8167_afe_pcm_dev_probe(struct platform_device *pdev)
 
 	if (of_property_read_u32(np, "mediatek,tdm-in-lrck-cycle", &afe->tdm_in_lrck_cycle))
 		afe->tdm_in_lrck_cycle = LRCK_CYCLE_INVALID;
+	afe->tdm_in_exact_slots = of_property_read_bool(np, "mediatek,tdm-in-exact-slots");
 
 	if (of_property_read_u32_array(np, "mediatek,i2s-clock-modes",
 	    afe->i2s_clk_modes, ARRAY_SIZE(afe->i2s_clk_modes))) {

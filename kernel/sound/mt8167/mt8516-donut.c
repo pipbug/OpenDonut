@@ -36,9 +36,9 @@ SND_SOC_DAILINK_DEFS(mic_fe,
 	DAILINK_COMP_ARRAY(COMP_EMPTY()));
 
 /*
- * Mic ADCs on TDM_RX (pins 101-103). Stock DT names two TLV320ADC3101 at
- * i2c0 0x18/0x1a, but neither ACKs on this unit (mainline or stock 4.4), so
- * start with a dummy codec: the SoC drives BCK/LRCK and we look for data.
+ * Mic ADCs on TDM_RX (pins 101-103): two TLV320ADC3101 at i2c0 0x18/0x1a,
+ * 4 slots x 32 bit at 16 kHz, SoC is clock master, ADC PLLs run from BCLK.
+ * Dummy codec for now: the ADCs are configured from userspace (mic-init).
  */
 SND_SOC_DAILINK_DEFS(mic_be,
 	DAILINK_COMP_ARRAY(COMP_CPU("TDM_IN_IO")),
@@ -78,7 +78,12 @@ static struct snd_soc_dai_link donut_dai_links[] = {
 		.name = "TDMIN-ADC",
 		.no_pcm = 1,
 		.capture_only = 1,
-		.dai_fmt = SND_SOC_DAIFMT_I2S | SND_SOC_DAIFMT_NB_NF |
+		/*
+		 * Non-I2S framing (the AFE has no DSP_A; LEFT_J leaves its I2S bit
+		 * clear, as Fire OS runs it) with a 1-BCK frame pulse
+		 * (mediatek,tdm-in-lrck-cycle = 1); ADCs in DSP mode.
+		 */
+		.dai_fmt = SND_SOC_DAIFMT_LEFT_J | SND_SOC_DAIFMT_NB_NF |
 			   SND_SOC_DAIFMT_CBC_CFC,
 		SND_SOC_DAILINK_REG(mic_be),
 	},

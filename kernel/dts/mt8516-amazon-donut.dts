@@ -221,6 +221,9 @@
 					 <&topckgen CLK_TOP_RG_APLL2_D8_EN>;
 		mediatek,tdm-out-mode = <1>;
 		mediatek,i2s-clock-modes = <0 1>;
+		/* mic TDM as Fire OS runs it: 1-BCK frame pulse, 4 slots for 4 ch */
+		mediatek,tdm-in-lrck-cycle = <1>;
+		mediatek,tdm-in-exact-slots;
 		pinctrl-names = "default";
 		pinctrl-0 = <&audio_pins>;
 	};
@@ -644,6 +647,14 @@
 	 * (DIR/DOUT bit 4 set) [verified 2026-12-01]; the stock vendor flag 1 is not
 	 * GPIO_ACTIVE_LOW semantics. Mainline is31fl32xx has no SDB support, so hog it.
 	 */
+	/* ADC3101 reset (both), high = run; stock 4.4 drives it high [verified] */
+	adc-reset-hog {
+		gpio-hog;
+		gpios = <2 GPIO_ACTIVE_HIGH>;
+		output-high;
+		line-name = "adc-reset";
+	};
+
 	led-sdb-hog {
 		gpio-hog;
 		gpios = <4 GPIO_ACTIVE_HIGH>;

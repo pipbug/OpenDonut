@@ -224,6 +224,8 @@ struct mtk_afe {
 	unsigned int i2s_clk_modes[MT8167_AFE_I2S_SETS];
 	unsigned int awb_irq_mode;
 	unsigned int tdm_in_lrck_cycle;
+	/* frame has exactly 'channels' slots (no 8-slot padding for 4/6 ch) */
+	bool tdm_in_exact_slots;
 	/* locks */
 	spinlock_t afe_ctrl_lock;
 	struct mutex afe_clk_mutex;
