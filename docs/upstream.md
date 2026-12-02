@@ -1,0 +1,38 @@
+# Upstream candidates
+
+Fixes and drivers from NuEcho bring-up that belong in mainline Linux. Kernel
+submissions go to the mailing lists as patch series (`git format-patch` +
+`git send-email`, recipients from `scripts/get_maintainer.pl`), not as GitHub
+PRs. Before sending: rebase onto the current maintainer tree (clk-next /
+asoc for-next), run `scripts/checkpatch.pl --strict`, replace the placeholder
+`From: NuEcho` line with a real author and add `Signed-off-by` (DCO).
+
+Status: **ready** = small, self-contained, verified on hardware; **needs work**
+= verified but not in submittable shape; **idea** = not yet done.
+
+## Clock (drivers/clk/mediatek, list: linux-clk + linux-mediatek, maintainers via get_maintainer.pl)
+
+| Patch | What | Evidence | Status |
+|---|---|---|---|
+| kernel/patches/0001 | `mtk_clk_simple_probe()` sizes `clk_hw_onecell_data` by clock count instead of highest ID; on mt8516 topckgen the binding goes to 176 but 175 clocks are registered, so `CLK_TOP_MSDC2_INFRA` is unreachable (`of_clk_hw_onecell_get: invalid index 176`). Affects any MediaTek desc with ID gaps. | Error gone, msdc2 SDIO up at SDR104 [verified 2026-12-01] | ready; check other SoCs for regressions (size only grows), add `Fixes:` for the commit that introduced simple-probe sizing |
+| kernel/patches/0002 | mt8516 apmixedsys: armpll and mainpll lack `PLL_AO`; with no cpufreq/bus consumer, `clk_disable_unused` powers them down and the board freezes after "clk: Disabling unused clocks". mt8365 marks its armpll `PLL_AO`. | Boots without `clk_ignore_unused` [verified 2026-12-01] | ready; mention boards without cpufreq in the commit message |
+| kernel/patches/0003 | mt8516 topckgen: top5 (CLK_AUDDIV at 0x44, `apll12_div*` gates) is a plain register but uses `mtk_clk_gate_ops_setclr`, so each enable/disable overwrites the whole register; `apll12_div4b` reported enabled while gated in hardware. clk-mt8167.c (same die) uses `mtk_clk_gate_ops_no_setclr`. | I2S bit clock runs, speaker plays [verified 2026-12-02] | ready; add `Fixes:` for the original mt8516 clock driver commit |
+
+## Sound (sound/soc/mediatek, list: alsa-devel + linux-mediatek)
+
+| Item | What | Status |
+|---|---|---|
+| MT8167/MT8516 AFE driver | kernel/sound/mt8167, from MediaTek's AIoT BSP (mtk-v5.10), ported to 7.3. Mainline has none (BayLibre's 2019 MT8516 series was not merged). | needs work: rewrite onto the common `mtk-base-afe`/`mtk-afe-fe-dai` framework like mt8365, drop debugfs/SPDIF-in extras, DT binding YAML, coordinate authorship with MediaTek/BayLibre |
+| donut machine driver | kernel/sound/mt8167/mt8516-donut.c | needs work: depends on the AFE; consider audio-graph-card2 instead of a board driver |
+| TAS2770 ASI1 Sel default | Machine driver forces "Left"; arguably fine as-is (board policy), not a codec bug | not upstream material |
+
+## Devicetree (arch/arm64/boot/dts/mediatek, list: devicetree + linux-mediatek)
+
+| Item | What | Status |
+|---|---|---|
+| mt8516-amazon-donut.dts | Board DT: UART, eMMC, SDIO (MT7668), keys, LED ring, TSL2572, TAS2770, SCPSYS MM domain | needs work: dt-bindings for `amzn,donut*` compatibles (vendor prefix `amzn` exists), drop bring-up comments, `make dtbs_check` clean; audio nodes wait for the AFE |
+| mt8516.dtsi power domains | SCPSYS controller (mt8167 compatible, same die) for the MM domain | idea: decide mt8516 vs mt8167 compatible upstream; needs SMI_MM clock in the mt8516 clock driver |
+
+## Out-of-tree tooling (not kernel)
+
+- tinyalsa 2.0 read/write mode starts playback with `appl_ptr` 0 on 7.3 and xruns at once; mmap mode works. Investigate and report to tinyalsa if it reproduces elsewhere.

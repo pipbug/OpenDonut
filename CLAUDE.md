@@ -1,6 +1,6 @@
 # NuEcho
 
-Mainline Linux + HA voice satellite for the Echo Dot 3rd gen (donut, MT8516). Start with HANDOFF.md; hardware facts in docs/.
+Mainline Linux + HA voice satellite for the Echo Dot 3rd gen (donut, MT8516). Start with HANDOFF.md; hardware facts in docs/; upstream candidates tracked in docs/upstream.md (add new kernel fixes there).
 
 ## Hard rules
 
