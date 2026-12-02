@@ -17,6 +17,7 @@
 #include <linux/module.h>
 #include <linux/of.h>
 #include <linux/platform_device.h>
+#include <linux/slab.h>
 #include <sound/soc.h>
 
 SND_SOC_DAILINK_DEFS(speaker_fe,
@@ -50,9 +51,34 @@ static struct snd_soc_dai_link donut_dai_links[] = {
 	},
 };
 
+/*
+ * The TAS2770 powers up with ASI1 Sel = "I2C offset" (RX slot from TDM_CFG3),
+ * which on this board plays an empty slot: silence with the stream running
+ * [verified]. Select the left I2S channel.
+ */
+static void donut_fixup_controls(struct snd_soc_card *card)
+{
+	struct snd_kcontrol *kc = snd_soc_card_get_kcontrol(card, "ASI1 Sel");
+	struct snd_ctl_elem_value *val;
+
+	if (!kc) {
+		dev_warn(card->dev, "ASI1 Sel control not found\n");
+		return;
+	}
+	val = kzalloc(sizeof(*val), GFP_KERNEL);
+	if (!val)
+		return;
+	val->value.enumerated.item[0] = 1;	/* "Left" */
+	if (kc->put(kc, val) < 0)
+		dev_warn(card->dev, "cannot set ASI1 Sel\n");
+	kfree(val);
+}
+
 static struct snd_soc_card donut_card = {
 	.name = "donut",
 	.owner = THIS_MODULE,
+	/* after snd_soc_dapm_new_widgets(): DAPM mux controls exist here */
+	.fixup_controls = donut_fixup_controls,
 	.dai_link = donut_dai_links,
 	.num_links = ARRAY_SIZE(donut_dai_links),
 };

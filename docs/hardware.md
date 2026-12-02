@@ -60,7 +60,8 @@ Decoded from stock `audiodefault` pinmux against mt8516-pinfunc.h:
 - Echo reference: AFE internal loopback DL1 -> AWB (`DL1_AWB_Record`) [techo5]. Needs the AFE driver; not a pin.
 - Speaker: DL1 96 kHz to TAS2770; 48 kHz gives HF static; plays S24_LE, silent on S32_LE [techo5].
 - Headphone jack: SoC internal codec (ADDA) + ACCDET; rejects 96 kHz [techo5].
-- Mainline 7.3.7 has no MT8516/MT8167 AFE, machine or internal-codec driver [mainline]. BayLibre posted an MT8516 AFE series in 2019; not merged.
+- Mainline 7.3.7 has no MT8516/MT8167 AFE, machine or internal-codec driver [mainline]. BayLibre posted an MT8516 AFE series in 2019; not merged. NuEcho vendors MediaTek's AIoT BSP (mtk-v5.10) AFE in kernel/sound/mt8167 [verified working].
+- Speaker path [verified 2026-12-02, heard]: AFE HDMI memif -> HDMIO 8ch I2S (I2S_8CH pins 25/55/56/57, SoC clock provider, 16-bit slots for S16 with stock tdm-out-mode 1) -> TAS2770 ASI1 (I2S, left channel; ASI1 Sel must be Left). Stock Android exposes this as PCM 0 "HMDI_PLayback".
 - LED ring: 12 RGB, clockwise, segment 0 between vol-down and mute [techo5].
 
 ## Storage (GPT, 16 entries, no recovery partition)

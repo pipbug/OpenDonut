@@ -173,12 +173,6 @@ static snd_pcm_uframes_t mt8167_afe_pcm_pointer
 		hw_ptr &= ~7;
 	}
 
-	/* NUECHO-DEBUG: bring-up trace of the DMA position */
-	dev_info_ratelimited(afe->dev, "ptr %s cur=0x%x base=0x%llx -> %ld frames\n",
-			     memif->data->name, hw_ptr,
-			     (unsigned long long)memif->phys_buf_addr,
-			     (long)bytes_to_frames(substream->runtime,
-						   hw_ptr - memif->phys_buf_addr));
 	return bytes_to_frames(substream->runtime,
 			       hw_ptr - memif->phys_buf_addr);
 }
