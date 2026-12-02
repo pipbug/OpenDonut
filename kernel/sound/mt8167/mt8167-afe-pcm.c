@@ -173,6 +173,12 @@ static snd_pcm_uframes_t mt8167_afe_pcm_pointer
 		hw_ptr &= ~7;
 	}
 
+	/* NUECHO-DEBUG: bring-up trace of the DMA position */
+	dev_info_ratelimited(afe->dev, "ptr %s cur=0x%x base=0x%llx -> %ld frames\n",
+			     memif->data->name, hw_ptr,
+			     (unsigned long long)memif->phys_buf_addr,
+			     (long)bytes_to_frames(substream->runtime,
+						   hw_ptr - memif->phys_buf_addr));
 	return bytes_to_frames(substream->runtime,
 			       hw_ptr - memif->phys_buf_addr);
 }
@@ -1674,7 +1680,7 @@ static int mt8167_afe_hdmi_prepare(struct snd_pcm_substream *substream,
 		(be->cached_rate[stream] == rate) &&
 		(be->cached_format[stream] == runtime->format) &&
 		(be->cached_channels[stream] == channels)) {
-		dev_info(afe->dev, "%s prepared already\n", __func__);
+		dev_dbg(afe->dev, "%s prepared already\n", __func__);
 		return 0;
 	}
 
@@ -1927,7 +1933,7 @@ static int mt8167_afe_tdm_in_prepare(struct snd_pcm_substream *substream,
 		(be->cached_rate[stream] == rate) &&
 		(be->cached_format[stream] == runtime->format) &&
 		(be->cached_channels[stream] == channels)) {
-		dev_info(afe->dev, "%s prepared already\n", __func__);
+		dev_dbg(afe->dev, "%s prepared already\n", __func__);
 		return 0;
 	}
 
@@ -2338,8 +2344,8 @@ static int mt8167_afe_dais_trigger(struct snd_pcm_substream *substream, int cmd,
 	struct mt8167_afe_memif *memif = &afe->memif[dai->id];
 	unsigned int counter = runtime->period_size;
 
-	dev_info(afe->dev, "%s %s cmd = %d\n", __func__,
-		 memif->data->name, cmd);
+	dev_dbg(afe->dev, "%s %s cmd = %d\n", __func__,
+		memif->data->name, cmd);
 
 	switch (cmd) {
 	case SNDRV_PCM_TRIGGER_START:
@@ -2434,7 +2440,7 @@ static int mt8167_afe_hw_gain1_prepare(struct snd_pcm_substream *substream,
 
 	if (be->prepared[stream] &&
 		(be->cached_rate[stream] == rate)) {
-		dev_info(afe->dev, "%s prepared already\n", __func__);
+		dev_dbg(afe->dev, "%s prepared already\n", __func__);
 		return 0;
 	}
 

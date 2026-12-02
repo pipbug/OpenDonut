@@ -15,7 +15,7 @@ BootROM -> preloader (mmcblk0boot0) -> TEE -> LK (lk_a) -> kaeru (expdb; unlock 
   - kaeru late init reads volume keys and Uber, then a BCB (magic 0x42424100, ver 1) holding A/B slot state: slot A prio 15 / success 1, slot B prio 0. On-disk location of that BCB not yet identified.
   - LK copies the kernel blob to 0x45000000, decompresses it to 0x40080000, ramdisk to 0x44000000, DTB at 0x4E000000 (`dtb_size = 0x80000`). It does not log which appended DTB it picked. It sets `model=MT8167B`, reports `mblock[0]` 0x40000000 + 0x1F9C0000, `max_clk_freq=1300000000` from efuse.
   - LK's cmdline carries `earlycon=uart8250,mmio32,0x11005000`; mainline should give earlycon output from the first instruction with our kernel [inferred].
-- `bootonce-bootloader` in the misc BCB command field (offset 0, 32 bytes) boots kaeru fastboot, and kaeru clears the field afterwards; slot BCB at 0x360 unchanged [verified 2026-12-01]. tools/donut-cycle.py uses this from the mainline shell (UART) for hands-free flashing. `boot-recovery` presumably selects TWRP the same way [inferred]. `adb reboot bootloader` does not work on donut.
+- `bootonce-bootloader` in the misc BCB command field (offset 0, 32 bytes) boots kaeru fastboot, and kaeru clears the field afterwards; slot BCB at 0x360 unchanged [verified 2026-12-01]. tools/donut-cycle.py uses this from the mainline shell (UART) for hands-free flashing. `boot-recovery` in the same field boots TWRP, and the field reads zero afterwards [verified 2026-12-01]. Writing the BCB from TWRP via adb did not stick (read back zero) [verified]; use Volume Down from TWRP. `adb reboot bootloader` does not work on donut.
 
 ## boot.img (stock boot_a, verified)
 

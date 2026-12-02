@@ -16,3 +16,5 @@ out/
 # UART captures contain androidboot.serialno, PARTUUIDs, LED cal
 *uart-log*.txt
 *uart*.bin
+initramfs/tiny*
+initramfs/tone-*.wav

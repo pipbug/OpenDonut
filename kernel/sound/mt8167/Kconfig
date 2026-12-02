@@ -6,3 +6,11 @@ config SND_SOC_MT8167
 	help
 	  Audio front end of the MediaTek MT8167/MT8516, ported from MediaTek's
 	  AIoT BSP kernel (mtk-v5.10) for the Echo Dot 3rd gen (donut).
+
+config SND_SOC_MT8516_DONUT
+	tristate "ASoC machine driver for the Echo Dot 3rd gen (donut)"
+	depends on SND_SOC_MT8167
+	depends on I2C
+	select SND_SOC_TAS2770
+	help
+	  Speaker playback through the TAS2770 on the AFE's 8-channel I2S.

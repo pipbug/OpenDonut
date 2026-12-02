@@ -10,3 +10,10 @@ file /bin/busybox donut/initramfs/busybox 0755 0 0
 file /init donut/initramfs/init 0755 0 0
 dir /etc 0755 0 0
 file /etc/profile donut/initramfs/profile 0644 0 0
+dir /usr 0755 0 0
+dir /usr/share 0755 0 0
+file /bin/tinyplay donut/initramfs/tinyplay 0755 0 0
+file /bin/tinycap donut/initramfs/tinycap 0755 0 0
+file /bin/tinymix donut/initramfs/tinymix 0755 0 0
+file /bin/tinypcminfo donut/initramfs/tinypcminfo 0755 0 0
+file /usr/share/tone-1k.wav donut/initramfs/tone-1k.wav 0644 0 0

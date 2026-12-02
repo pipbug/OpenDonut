@@ -1,0 +1,105 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * ASoC machine driver for the Amazon Echo Dot 3rd gen (donut, MT8516).
+ *
+ * Playback: AFE HDMI memif (FE) -> HDMIO 8-channel I2S (BE, pins I2S_8CH) ->
+ * TAS2770 ASI1. The SoC provides BCK/LRCK; the amp needs no MCLK.
+ * Structure follows MediaTek's mt8516-vesper.c (AIoT BSP mtk-v5.10).
+ *
+ * DT:
+ *   sound {
+ *       compatible = "amzn,donut-sound";
+ *       mediatek,platform = <&afe>;
+ *       mediatek,speaker-codec = <&tas2770>;
+ *   };
+ */
+
+#include <linux/module.h>
+#include <linux/of.h>
+#include <linux/platform_device.h>
+#include <sound/soc.h>
+
+SND_SOC_DAILINK_DEFS(speaker_fe,
+	DAILINK_COMP_ARRAY(COMP_CPU("HDMI")),
+	DAILINK_COMP_ARRAY(COMP_DUMMY()),
+	DAILINK_COMP_ARRAY(COMP_EMPTY()));
+
+SND_SOC_DAILINK_DEFS(speaker_be,
+	DAILINK_COMP_ARRAY(COMP_CPU("HDMIO")),
+	DAILINK_COMP_ARRAY(COMP_CODEC(NULL, "tas2770 ASI1")),
+	DAILINK_COMP_ARRAY(COMP_EMPTY()));
+
+static struct snd_soc_dai_link donut_dai_links[] = {
+	/* Front end: what userspace opens (hw:0,0) */
+	{
+		.name = "Speaker",
+		.stream_name = "Speaker Playback",
+		.trigger = { SND_SOC_DPCM_TRIGGER_POST, SND_SOC_DPCM_TRIGGER_POST },
+		.dynamic = 1,
+		.playback_only = 1,
+		SND_SOC_DAILINK_REG(speaker_fe),
+	},
+	/* Back end: HDMIO 8ch I2S out to the TAS2770; SoC is clock provider */
+	{
+		.name = "HDMIO-TAS2770",
+		.no_pcm = 1,
+		.playback_only = 1,
+		.dai_fmt = SND_SOC_DAIFMT_I2S | SND_SOC_DAIFMT_NB_NF |
+			   SND_SOC_DAIFMT_CBC_CFC,
+		SND_SOC_DAILINK_REG(speaker_be),
+	},
+};
+
+static struct snd_soc_card donut_card = {
+	.name = "donut",
+	.owner = THIS_MODULE,
+	.dai_link = donut_dai_links,
+	.num_links = ARRAY_SIZE(donut_dai_links),
+};
+
+static int donut_sound_probe(struct platform_device *pdev)
+{
+	struct device *dev = &pdev->dev;
+	struct snd_soc_card *card = &donut_card;
+	struct device_node *platform, *speaker;
+	struct snd_soc_dai_link *link;
+	int i;
+
+	platform = of_parse_phandle(dev->of_node, "mediatek,platform", 0);
+	if (!platform)
+		return dev_err_probe(dev, -EINVAL, "mediatek,platform missing\n");
+
+	speaker = of_parse_phandle(dev->of_node, "mediatek,speaker-codec", 0);
+	if (!speaker) {
+		of_node_put(platform);
+		return dev_err_probe(dev, -EINVAL, "mediatek,speaker-codec missing\n");
+	}
+
+	for_each_card_prelinks(card, i, link) {
+		if (!link->platforms->name)
+			link->platforms->of_node = platform;
+	}
+	speaker_be_codecs[0].of_node = speaker;
+
+	card->dev = dev;
+	return devm_snd_soc_register_card(dev, card);
+}
+
+static const struct of_device_id donut_sound_of_match[] = {
+	{ .compatible = "amzn,donut-sound" },
+	{ }
+};
+MODULE_DEVICE_TABLE(of, donut_sound_of_match);
+
+static struct platform_driver donut_sound_driver = {
+	.driver = {
+		.name = "donut-sound",
+		.of_match_table = donut_sound_of_match,
+		.pm = &snd_soc_pm_ops,
+	},
+	.probe = donut_sound_probe,
+};
+module_platform_driver(donut_sound_driver);
+
+MODULE_DESCRIPTION("Echo Dot 3rd gen (donut) ASoC machine driver");
+MODULE_LICENSE("GPL");

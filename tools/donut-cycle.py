@@ -95,6 +95,13 @@ def flash(img):
     t.start()
     time.sleep(0.5)
     subprocess.run(["fastboot", "reboot"], check=True)
+    # kaeru has once ACKed reboot and stayed in fastboot; retry if it is still there
+    for _ in range(3):
+        time.sleep(4)
+        if not fastboot_devices():
+            break
+        print("still in fastboot; retrying reboot")
+        subprocess.run(["fastboot", "reboot"])
     t.join()
     text = open(log, "rb").read().decode("latin1")
     up = "donut: mainline" in text

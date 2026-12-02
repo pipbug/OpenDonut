@@ -41,6 +41,28 @@ mk=arch/arm64/boot/dts/mediatek/Makefile
 grep -q mt8516-amazon-donut.dtb $mk || echo 'dtb-$(CONFIG_ARCH_MEDIATEK) += mt8516-amazon-donut.dtb' >> $mk
 cp /bin/busybox donut/initramfs/busybox   # busybox-static (aarch64), gitignored
 
+# --- tinyalsa (static) + test tone for the initramfs; outputs gitignored ---
+TA=2.0.0; TA_SHA=573ae0b2d3480851c1d2a12503ead2beea27f92d44ed47b74b553ba947994ef1
+if [[ ! -x donut/initramfs/tinyplay ]]; then
+    ( cd /build && { [[ -d tinyalsa-$TA ]] || {
+        wget -q -O tinyalsa.tgz "https://github.com/tinyalsa/tinyalsa/archive/refs/tags/v$TA.tar.gz"
+        echo "$TA_SHA  tinyalsa.tgz" | sha256sum -c - && tar xzf tinyalsa.tgz && rm tinyalsa.tgz; }; }
+      cd tinyalsa-$TA
+      lib="src/pcm.c src/pcm_hw.c src/pcm_plugin.c src/mixer.c src/mixer_hw.c src/mixer_plugin.c src/snd_card_plugin.c src/limits.c"
+      for u in tinyplay tinycap tinymix tinypcminfo; do
+          gcc -O2 -s -static -Iinclude -o "/nuecho/initramfs/$u" "utils/$u.c" $lib -ldl 2>/dev/null ||
+              gcc -O2 -s -static -Iinclude -o "/nuecho/initramfs/$u" "utils/$u.c" $lib -ldl
+      done )
+fi
+# 2 s, 1 kHz sine at -20 dBFS, 48 kHz S16 stereo
+[[ -f donut/initramfs/tone-1k.wav ]] || python3 - donut/initramfs/tone-1k.wav <<'EOF'
+import math, struct, sys, wave
+w = wave.open(sys.argv[1], 'wb'); w.setnchannels(2); w.setsampwidth(2); w.setframerate(48000)
+a = int(32767 * 10 ** (-20 / 20))
+w.writeframes(b''.join(struct.pack('<hh', v, v) for v in
+    (int(a * math.sin(2 * math.pi * 1000 * n / 48000)) for n in range(2 * 48000))))
+EOF
+
 # --- out-of-tree sources: MT8167/MT8516 AFE (kernel/sound/mt8167) ---
 mkdir -p sound/soc/mediatek/mt8167
 rsync -a --delete donut/kernel/sound/mt8167/ sound/soc/mediatek/mt8167/
