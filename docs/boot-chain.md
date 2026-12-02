@@ -93,3 +93,11 @@ Earlier notes: misc offset 0x800 is zero (no `BCAB`), GPT attributes are zero. L
 - 0001: `mtk_clk_simple_probe()` sized `clk_hw_onecell_data` by clock count. The mt8516 topckgen binding has IDs 0..176 but the driver registers 175 (no `EMI_DDRPHY_SEL`, `DDRPHYCFG_SEL`), so `CLK_TOP_MSDC2_INFRA` (176) was out of range: `of_clk_hw_onecell_get: invalid index 176` on msdc2. Now sized by highest ID + 1 [verified: message gone, mmc1 SDR104].
 - 0002: armpll/mainpll `PLL_AO` (see above) [verified].
 - `mtk-msdc ... msdc_track_cmd_data: cmd=52/8/5/55 ... error=0x2` at probe is the SD/SDIO identification sequence timing out on the eMMC and SDIO hosts; present since the first boot, harmless.
+
+## Switching between mainline and Fire OS [verified 2026-12-02]
+
+Only boot_a is bootable without touching slot state (kaeru has no partition selection; a slot switch moves the preloader to lk_b and LK still boots boot_a). So both OSes share boot_a and tools/donut-cycle.py swaps it:
+- `tools/donut-cycle.py fireos` with `NUECHO_STOCK_BOOT=<backup boot_a.img>`: to fastboot (UART BCB), flash stock boot_a, wait for adb.
+- `tools/donut-cycle.py mainline`: from Fire OS, adb root writes `bootonce-bootloader` into misc (our static busybox dd; toybox dd did not stick), reboot to fastboot, flash out/boot-donut.img.
+- Fire OS on this unit has the boot-root zip: default.prop ro.secure=0, ro.debuggable=1, ro.adb.secure=0, persist.sys.usb.config=adb, so adbd runs as root with no auth.
+- Fire OS is unprovisioned (userdata wiped, wpa_supplicant.conf has no networks). Keep it that way: a regular OTA can rewrite LK/preloader and kill the unlock (XDA guide: only flash stock updates through TWRP).

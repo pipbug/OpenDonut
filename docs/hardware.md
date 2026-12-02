@@ -73,3 +73,11 @@ Preloader in mmcblk0boot0; IDME in mmcblk0boot1 (MACs, Wi-Fi/BT RF cal, mic/LED 
 
 - MediaTek I2C does not do zero-length (SMBus quick) probes: plain `i2cdetect` shows nothing. Use `i2cdetect -r` (read probes); the IS31FL3236 is write-only, so check it with a write (`i2ctransfer -y 0 w1@0x3f 0x25`) [verified].
 - busybox `i2cset` parses the register argument as hex: `i2cset -y 0 0x3f 10 0` writes register 0x10, not 10. Always pass `0x..` [verified the hard way: decimal loops wrote PWM values into the IS31 LED control registers and disabled channels].
+
+## Mic capture as Fire OS runs it [verified 2026-12-02, Fire OS root adb, live capture by /system/bin/mixer]
+
+- Stream: TDM_Capture (PCM 1), 4 ch S32_LE at 16 kHz, period 256, buffer 2560. Fire OS captures continuously from boot (pid "mixer").
+- SoC is TDM clock master on TDM_RX: BCK (pin 101) = apll12_div5b 2.048 MHz (4 x 32 x 16k), LRCK (102), DI (103) all toggle. apll12_div5 = 4.096 MHz (256 fs) but pin 100 (TDM_RX_MCK) stays GPIO: the ADCs get no MCLK.
+- AFE: TDM_IN_CON1 = 0x2701 (enable, 32-bit word, 32-BCK slots, 4 ch per SDATA, I2S bit clear), CONN_TDMIN_CON = 0x8, memif HDMI_IN_2CH.
+- ADCs (both TLV320ADC3101, identical except slot offset) page 0: 0x04=0x07 (CODEC_CLKIN=PLL, PLL_CLKIN=BCLK), 0x05=0x91 (PLL on, P=1 R=1), 0x06=0x28 (J=40), 0x12=0x8a (NADC 10 on), 0x13=0x84 (MADC 4 on), 0x14=0x80 (AOSR 128), 0x15=0x80, 0x16=0x04, 0x1a=0x01, 0x1b=0x71 (DSP, 32-bit, BCLK/WCLK in, DOUT tri-state), 0x1c=0x00 / 0x40 (data offset: 0x18 slots 0-1, 0x1a slots 2-3), 0x1d=0x02, 0x1e=0x01, 0x21=0x10, 0x26=0x02, 0x35=0x12, 0x36=0x02, 0x37=0x02, 0x3b=0x44, 0x3d=0x02, 0x51=0xc2 (both ADCs on), 0x58=0x7f, 0x60=0x7f; flags 0x24=0xcc when running. Page 1: 0x33=0x50 (MICBIAS), 0x34=0x36=0x37=0x39=0x3f, 0x3b=0x3c=0x18 (PGA 12 dB), 0x3e=0x03.
+- Stock kernel log: `dai_set_pll mux=0x7 in=2048000 out=16000`; "AIC Write dev 0x2/0x3 ... no i2c device" refers to ADCs 3/4 of other variants, not these.

@@ -1,9 +1,15 @@
 #!/usr/bin/env python3
 """Hands-free kernel test cycle for donut over UART0 + USB.
 
-  tools/donut-cycle.py fastboot            # running mainline shell -> kaeru fastboot
+  tools/donut-cycle.py fastboot            # mainline (UART) or Fire OS/TWRP (adb) -> kaeru fastboot
   tools/donut-cycle.py flash [boot.img]    # -> fastboot, flash boot_a, reboot, capture boot log
+  tools/donut-cycle.py mainline            # same as flash with out/boot-donut.img
+  tools/donut-cycle.py fireos              # -> fastboot, flash stock boot_a, wait for adb
   tools/donut-cycle.py log [seconds]       # capture UART (answers the login shell's size query)
+
+fireos needs NUECHO_STOCK_BOOT=/path/to/stock/boot_a.img (the unit's own backup;
+never committed). Fire OS boots unprovisioned with root adb (boot-root zip); do
+NOT set it up on Wi-Fi: a regular OTA may rewrite LK/preloader and kill the unlock.
 
 Fastboot entry writes the AOSP BCB command "bootonce-bootloader" into misc offset 0
 (32-byte command field only; the slot BCB at 0x360 is untouched) and reboots. kaeru
@@ -46,10 +52,39 @@ def fastboot_devices():
     return r.stdout.strip()
 
 
+def adb_state():
+    r = subprocess.run(["adb", "get-state"], capture_output=True, text=True)
+    return r.stdout.strip()  # "device" (Fire OS), "recovery" (TWRP) or ""
+
+
+def adb_to_fastboot():
+    """Fire OS / TWRP: write the BCB with our static busybox (toybox dd did not stick)."""
+    tmp = "/data/local/tmp" if adb_state() == "device" else "/tmp"
+    bb = f"{tmp}/busybox"
+    subprocess.run(["adb", "push", "initramfs/busybox", bb], check=True, capture_output=True)
+    script = (f"B={bb}; chmod 755 $B; M=$($B ls /dev/block/platform/*/by-name/misc | $B head -1); "
+              "$B printf bootonce-bootloader > " + tmp + "/bcb; "
+              "$B dd if=/dev/zero bs=1 count=13 >> " + tmp + "/bcb 2>/dev/null; "
+              "$B dd if=" + tmp + "/bcb of=$M bs=32 count=1 conv=notrunc,fsync 2>/dev/null; $B sync; "
+              "$B dd if=$M bs=19 count=1 2>/dev/null")
+    out = subprocess.run(["adb", "shell", script], capture_output=True, text=True).stdout
+    if "bootonce-bootloader" not in out:
+        sys.exit(f"BCB write via adb did not read back ({out!r}); not rebooting")
+    subprocess.run(["adb", "reboot"])
+
+
 def to_fastboot():
     if fastboot_devices():
         print("already in fastboot")
         return
+    if adb_state() in ("device", "recovery"):
+        adb_to_fastboot()
+        for _ in range(60):
+            time.sleep(1)
+            if fastboot_devices():
+                print("fastboot up")
+                return
+        sys.exit("no fastboot device after 60 s")
     with serial.Serial(port(), BAUD, timeout=0.2) as s:
         if "PARTNAME=misc" not in sh(s, f"grep PARTNAME /sys/class/block/{MISC[5:]}/uevent"):
             sys.exit(f"{MISC} is not misc or no shell on UART; hold Volume Down at power-on instead")
@@ -109,10 +144,35 @@ def flash(img):
     sys.exit(0 if up else 1)
 
 
+def fireos():
+    import os
+    img = os.environ.get("NUECHO_STOCK_BOOT")
+    if not img or not os.path.isfile(img):
+        sys.exit("set NUECHO_STOCK_BOOT to the stock boot_a.img from this unit's backup")
+    to_fastboot()
+    subprocess.run(["fastboot", "flash", "boot_a", img], check=True)
+    subprocess.run(["fastboot", "reboot"], check=True)
+    for _ in range(3):
+        time.sleep(4)
+        if not fastboot_devices():
+            break
+        subprocess.run(["fastboot", "reboot"])
+    for _ in range(150):
+        time.sleep(1)
+        if adb_state() == "device":
+            print("Fire OS adb up")
+            return
+    sys.exit("no adb device after 150 s (power-cycle if adb never appears)")
+
+
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
     if cmd == "fastboot":
         to_fastboot()
+    elif cmd == "fireos":
+        fireos()
+    elif cmd == "mainline":
+        flash(f"{OUT}/boot-donut.img")
     elif cmd == "flash":
         flash(sys.argv[2] if len(sys.argv) > 2 else f"{OUT}/boot-donut.img")
     elif cmd == "log":
