@@ -6,9 +6,9 @@ set -euo pipefail
 IMAGE=${1:?Image}
 DTB=${2:?dtb}
 OUT=${3:-boot-donut.img}
-# clk_ignore_unused / pd_ignore_unused: bring-up only. Without them the board froze right after
-# "clk: Disabling unused clocks" (no RCU stall report, no watchdog reset) [verified].
-CMDLINE="bootopt=64S3,32N2,64N2 earlycon=uart8250,mmio32,0x11005000 console=ttyS0,921600n8 loglevel=8 ignore_loglevel clk_ignore_unused pd_ignore_unused"
+# No clk_ignore_unused: the freeze after "clk: Disabling unused clocks" was armpll/mainpll
+# being powered down; kernel/patches/0002 marks them PLL_AO.
+CMDLINE="bootopt=64S3,32N2,64N2 earlycon=uart8250,mmio32,0x11005000 console=ttyS0,921600n8 loglevel=8 ignore_loglevel"
 # LK decompresses to the header kernel address. Mainline arm64 has text_offset 0 and must
 # start on a 2 MiB boundary (Documentation/arch/arm64/booting.rst): stock's 0x40080000
 # only suited 4.4's text_offset 0x80000, and a non-RELOCATABLE mainline Image there is

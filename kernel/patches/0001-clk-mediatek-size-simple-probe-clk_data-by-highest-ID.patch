@@ -1,0 +1,56 @@
+From: NuEcho <noreply@example.invalid>
+Subject: [PATCH] clk: mediatek: size simple-probe clk_data by highest clock ID
+
+mtk_clk_simple_probe() sized clk_hw_onecell_data by the number of clocks
+in the descriptor. On MT8516 the topckgen binding defines IDs 0..176 but
+the driver registers 175 clocks (EMI_DDRPHY_SEL and DDRPHYCFG_SEL are not
+implemented), so CLK_TOP_MSDC2_INFRA (176) is out of range and msdc2 fails
+with "of_clk_hw_onecell_get: invalid index 176". Size by highest ID + 1;
+unregistered IDs keep returning -ENOENT from mtk_init_clk_data().
+
+--- a/drivers/clk/mediatek/clk-mtk.c
++++ b/drivers/clk/mediatek/clk-mtk.c
+@@ -464,6 +464,26 @@
+ }
+ EXPORT_SYMBOL_GPL(mtk_clk_unregister_dividers);
+ 
++#define MTK_CLK_MAX_ID(arr, n, max)				\
++	do {							\
++		for (size_t _i = 0; _i < (n); _i++)		\
++			(max) = max_t(int, (max), (arr)[_i].id);	\
++	} while (0)
++
++static int mtk_clk_desc_max_id(const struct mtk_clk_desc *mcd)
++{
++	int max = -1;
++
++	MTK_CLK_MAX_ID(mcd->clks, mcd->num_clks, max);
++	MTK_CLK_MAX_ID(mcd->composite_clks, mcd->num_composite_clks, max);
++	MTK_CLK_MAX_ID(mcd->divider_clks, mcd->num_divider_clks, max);
++	MTK_CLK_MAX_ID(mcd->fixed_clks, mcd->num_fixed_clks, max);
++	MTK_CLK_MAX_ID(mcd->factor_clks, mcd->num_factor_clks, max);
++	MTK_CLK_MAX_ID(mcd->mux_clks, mcd->num_mux_clks, max);
++
++	return max;
++}
++
+ static int __mtk_clk_simple_probe(struct platform_device *pdev,
+ 				  struct device_node *node)
+ {
+@@ -509,10 +529,12 @@
+ 			goto unmap_io;
+ 	}
+ 
+-	/* Calculate how many clk_hw_onecell_data entries to allocate */
+-	num_clks = mcd->num_clks + mcd->num_composite_clks;
+-	num_clks += mcd->num_fixed_clks + mcd->num_factor_clks;
+-	num_clks += mcd->num_mux_clks + mcd->num_divider_clks;
++	/*
++	 * Size clk_hw_onecell_data by the highest clock ID, not the number of
++	 * clocks: a binding may define IDs the driver does not register, and
++	 * any ID past the count would otherwise be unreachable.
++	 */
++	num_clks = mtk_clk_desc_max_id(mcd) + 1;
+ 
+ 	clk_data = mtk_alloc_clk_data(num_clks);
+ 	if (!clk_data) {

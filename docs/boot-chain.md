@@ -70,7 +70,7 @@ Stock carries 5 appended DTBs (Proto, HVT, EVT, DVT, PVT); LK chose PVT. Selecti
 Three fixes took 7.3.7 from silent to a shell:
 1. **Image size**: LK inflates the kernel below its own code at 0x41E00000. A 28.85 MiB Image failed `inflate() error! return -5`; trimming defconfig (no ACPI/EFI/PCI/NUMA/KVM/Xen/SCSI/ATA/MTD/Ethernet/WLAN/extra USB hosts, no RELOCATABLE/KASLR) gave 20.6 MiB. pack-boot.sh caps at 24 MiB [inferred margin].
 2. **Load address**: mainline has text_offset 0 and needs a 2 MiB-aligned base; at stock 0x40080000 a non-RELOCATABLE Image is silent after `el3_exit`. pack-boot.sh now uses kernel_offset 0x200000 (0x40200000); LK honours it (`booting linux @ 0x40200000`). Image flags allow placement anywhere, so no RAM is lost.
-3. **Idle and clocks**: with mt8516.dtsi's PSCI cpuidle states, CPU0 went idle and never woke (RCU stall, watchdog reset loop); the board DTS deletes `cpu-idle-states` [cause inferred: no SPM/MCDI in mainline]. Then the board froze right after `clk: Disabling unused clocks` with no stall report and no watchdog reset; `clk_ignore_unused pd_ignore_unused` on the cmdline fixes it until the culprit clock is found.
+3. **Idle and clocks**: with mt8516.dtsi's PSCI cpuidle states, CPU0 went idle and never woke (RCU stall, watchdog reset loop); the board DTS deletes `cpu-idle-states` [cause inferred: no SPM/MCDI in mainline]. Then the board froze right after `clk: Disabling unused clocks` with no stall report and no watchdog reset. Cause [verified 2026-12-01]: `clk_summary` showed no consumer holding a prepare count on anything but UART0, so `clk_disable_unused` also unprepared **armpll** (CPU clock via `ifr_mux1_sel`; no cpufreq claims it) and **mainpll** (bus). kernel/patches/0002 marks both `PLL_AO`; boots without `clk_ignore_unused`, eMMC and SDIO unaffected.
 
 LK still prepends its own cmdline (Android args show up as unknown parameters / init environment); harmless.
 
@@ -87,3 +87,9 @@ LK still prepends its own cmdline (Android args show up as unknown parameters / 
 **Do not switch slots to test kernels.** With slot B active, the *preloader* read the same BCB (`active_slot is 1`) and loaded **lk_b** (and the matching TEE path) instead of lk_a, while LK still booted **boot_a**. Slot switching changes the bootloader stage, not the kernel; a bad lk_b would sit below kaeru and take out the Volume Up → TWRP path. Restored with `bcbtool set_active a` (misc first 4 KiB byte-identical to before). kaeru fastboot has no `boot` (RAM) command (`[unknown command]*[boot]*`), so kernels are tested by flashing boot_a with the backup copy as rollback.
 
 Earlier notes: misc offset 0x800 is zero (no `BCAB`), GPT attributes are zero. LK has "Boot Ctrl" strings (priority/tries/successful per slot) and writes GPT entries when setting a slot, but this unit has never switched slots, so LK defaults to `_a`. Current plan avoids LK slot control entirely (see HANDOFF.md).
+
+## Clock driver patches (kernel/patches/, applied by tools/build-kernel.sh)
+
+- 0001: `mtk_clk_simple_probe()` sized `clk_hw_onecell_data` by clock count. The mt8516 topckgen binding has IDs 0..176 but the driver registers 175 (no `EMI_DDRPHY_SEL`, `DDRPHYCFG_SEL`), so `CLK_TOP_MSDC2_INFRA` (176) was out of range: `of_clk_hw_onecell_get: invalid index 176` on msdc2. Now sized by highest ID + 1 [verified: message gone, mmc1 SDR104].
+- 0002: armpll/mainpll `PLL_AO` (see above) [verified].
+- `mtk-msdc ... msdc_track_cmd_data: cmd=52/8/5/55 ... error=0x2` at probe is the SD/SDIO identification sequence timing out on the eMMC and SDIO hosts; present since the first boot, harmless.

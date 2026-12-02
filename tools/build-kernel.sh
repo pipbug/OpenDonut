@@ -41,6 +41,16 @@ mk=arch/arm64/boot/dts/mediatek/Makefile
 grep -q mt8516-amazon-donut.dtb $mk || echo 'dtb-$(CONFIG_ARCH_MEDIATEK) += mt8516-amazon-donut.dtb' >> $mk
 cp /bin/busybox donut/initramfs/busybox   # busybox-static (aarch64), gitignored
 
+# --- kernel patches (idempotent: skip any that already reverse-apply cleanly) ---
+for p in donut/kernel/patches/*.patch; do
+    [[ -e $p ]] || continue
+    if patch -p1 -R --dry-run -s -f < "$p" >/dev/null 2>&1; then
+        echo "patch: $(basename "$p") already applied"
+    else
+        patch -p1 -N -s < "$p" && echo "patch: applied $(basename "$p")"
+    fi
+done
+
 # --- config: defconfig + fragment, then check the fragment survived ---
 if [[ ! -f .config || donut/kernel/donut.config -nt .config ]]; then
     make defconfig >/dev/null
