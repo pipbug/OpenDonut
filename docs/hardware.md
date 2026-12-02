@@ -24,7 +24,7 @@ Tags: **[stock-dt]** read from Amazon's DTB, **[techo5]** from TECHO5's hardware
 | i2c0 | 0x44 | OPT3001 ALS | opt3001 | board variant; absent on this unit (no ACK) [verified] |
 | i2c0 | 0x39 | TSL2572 ALS | tsl2772 (`amstaos,tsl2572`) | Working on mainline as iio:device0 [verified 2026-12-01]; ID 0x3d. Heavily attenuated by the top cover: driver default (2.73 ms, 1x) reads 0 indoors. At 0.699 s / 120x: room light ch0 ~31 ch1 3, phone flashlight on top ch0 ~865 ch1 ~217. `in_illuminance0_input` stays 0 (default lux coefficients assume a bare sensor); use raw ch0 or calibrate via `in_illuminance0_target_input` + `calibrate`. Stock's custom lux coefficients are a vendor format mainline cannot take. No IRQ in stock DT |
 | i2c1 | 0x57 | RT5738 Vproc | none | leave bus disabled |
-| i2c2 | 0x44 | TAS2770 amp | tas2770 | reset GPIO10, IRQ GPIO9 |
+| i2c2 | 0x44 | TAS2770 amp | tas2770 | Probes on mainline as 1-0044 (i2c2 enumerates as bus 1) [verified 2026-12-01]: page 0 reg 0x7d (REV/GPID) = 0x40, reg 0x02 = 0x0e (reset default). Reset GPIO10 high = run (stock drives it high). IRQZ GPIO9: LK leaves it output-low, stock has input + pull-down; board DTS pinctrl now matches stock (driver never requests the IRQ). hwmon temp reads ENODATA until a card brings the amp up [inferred] |
 | msdc0 | - | eMMC 4 GB, 8-bit, HS200 1.8 V in stock | mtk-sd | |
 | msdc2 | - | MT7668 SDIO (Wi-Fi + BT); enumerates on mainline as mmc1, SDR104, functions 037a:7608 + 037a:7668 [verified] | BT: btmtksdio (lists 0x7668). Wi-Fi: none | EINT GPIO71 (DAT1) |
 | usb0 | - | musb, D-/D+ on TM4/TM5, GND TM1/TM3 | musb mediatek glue | no VBUS drive. TM5 lifts easily: on this unit D+ is now wired at the removed D+ ESD diode pad; enumerates HS [verified] |
@@ -37,8 +37,8 @@ Tags: **[stock-dt]** read from Amazon's DTB, **[techo5]** from TECHO5's hardware
 | 2 | ADC3101 reset/enable (both) | stock flag 0 | stock-dt |
 | 4 | IS31FL3236 SDB | high = run; output-high before the kernel [verified]. Stock flag 1 is not GPIO_ACTIVE_LOW semantics | stock-dt, verified |
 | 7 | volume up (KEY_VOLUMEUP) | active-low | stock-dt |
-| 9 | TAS2770 IRQ | | stock-dt |
-| 10 | TAS2770 reset | | stock-dt |
+| 9 | TAS2770 IRQZ (input, pull-down on stock; LK leaves output-low) | | stock-dt, verified |
+| 10 | TAS2770 reset | high = run | stock-dt, verified |
 | 12 | volume down | active-low | stock-dt |
 | 24 | MT7668 PMU_EN / Wi-Fi 3.3 V | active-high | stock-dt |
 | 41 | USB IDDIG | | stock-dt |

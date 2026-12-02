@@ -556,17 +556,24 @@
 	pinctrl-names = "default";
 	pinctrl-0 = <&i2c2_pins>;
 	clock-frequency = <400000>;
-	status = "disabled";	/* stage 2 */
+	status = "okay";
 
 	/* Speaker amp, I2S_8CH out (GPIO25/55-57). Stock: S24_LE @ 96 kHz; 48 kHz gives HF static */
 	amplifier@44 {
 		compatible = "ti,tas2770";
 		reg = <0x44>;
+		/* high = run: stock 4.4 drives GPIO10 high [verified, TWRP pin dump] */
 		reset-gpios = <&pio 10 GPIO_ACTIVE_HIGH>;
+		/*
+		 * IRQZ on GPIO9. LK leaves it an output driven low; stock 4.4 has it as an
+		 * input with pull-down [verified, pin dumps]. The driver never requests the
+		 * IRQ, so the pinctrl state is what makes it an input.
+		 */
 		interrupt-parent = <&pio>;
 		interrupts = <9 IRQ_TYPE_LEVEL_LOW>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&amp_irq_pins>;
 		#sound-dai-cells = <0>;
-		status = "disabled";
 	};
 };
 
@@ -602,6 +609,14 @@
 				 <MT8516_PIN_108_MSDC1_DAT2__FUNC_GPIO108>;
 			input-enable;
 			bias-pull-up;
+		};
+	};
+
+	amp_irq_pins: amp-irq-pins {
+		pins-irq {
+			pinmux = <MT8516_PIN_9_EINT9__FUNC_GPIO9>;
+			input-enable;
+			bias-pull-down;
 		};
 	};
 
