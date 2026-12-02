@@ -4,13 +4,14 @@
  * Derived from the stock Fire OS DTB (amzn,donut-pvt).
  *
  * Bring-up stage 1: CPU, RAM, UART0, eMMC, buttons, mute switch,
- * Wi-Fi/BT power + SDIO bus. I2C peripherals present but disabled.
+ * Wi-Fi/BT power + SDIO bus. i2c0 enabled; I2C peripherals present but disabled until probed.
  */
 
 /dts-v1/;
 
 #include <dt-bindings/gpio/gpio.h>
 #include <dt-bindings/input/input.h>
+#include <dt-bindings/leds/common.h>
 #include <dt-bindings/pinctrl/mt65xx.h>
 #include <dt-bindings/power/mt8167-power.h>
 #include "mt8516.dtsi"
@@ -230,7 +231,7 @@
 	pinctrl-names = "default";
 	pinctrl-0 = <&i2c0_pins>;
 	clock-frequency = <400000>;
-	status = "disabled";	/* stage 2 */
+	status = "okay";
 
 	/*
 	 * Mic ADCs: 2x TLV320ADC3101 (stock DT mislabels them aic3101),
@@ -257,16 +258,274 @@
 	};
 
 	/*
-	 * LED ring: 12 RGB, clockwise, segment 0 between vol-down and mute.
-	 * SDB on GPIO4, stock flags active-low: verify polarity.
+	 * LED ring: IS31FL3236(A), 12 RGB segments [verified 2026-12-01, hand-driven over
+	 * i2c-dev]. Segment 0 sits between Volume Down and Mute, numbering runs clockwise
+	 * seen from above. Segment n uses channels 3n+4..3n+6 (R,G,B); segment 11 wraps to
+	 * channels 1..3 (the stock "channel-offset = 3"). sysfs names: <color>:indicator-<n>.
+	 * Stock init (traced under TWRP): reset, 0x00=1, all LED control=1, update, then
+	 * 0x4b=1 (22 kHz PWM), which only the is31fl3236a cdef writes; 22 kHz also keeps
+	 * PWM out of the audio band. Stock scales PWM per colour from IDME LED calibration
+	 * (ledcalibparams); not applied here.
+	 * SDB on GPIO4: see led_sdb_hog in &pio.
 	 */
 	led-controller@3f {
-		compatible = "issi,is31fl3236";
+		compatible = "issi,is31fl3236a", "issi,is31fl3236";
 		reg = <0x3f>;
 		#address-cells = <1>;
 		#size-cells = <0>;
-		status = "disabled";
-		/* stock channel-offset = 3; populate led@N after probing */
+		issi,22khz-pwm;
+
+		led@4 {
+			reg = <4>;	/* segment 0 red */
+			color = <LED_COLOR_ID_RED>;
+			function = LED_FUNCTION_INDICATOR;
+			function-enumerator = <0>;
+		};
+
+		led@5 {
+			reg = <5>;	/* segment 0 green */
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_INDICATOR;
+			function-enumerator = <0>;
+		};
+
+		led@6 {
+			reg = <6>;	/* segment 0 blue */
+			color = <LED_COLOR_ID_BLUE>;
+			function = LED_FUNCTION_INDICATOR;
+			function-enumerator = <0>;
+		};
+
+		led@7 {
+			reg = <7>;	/* segment 1 red */
+			color = <LED_COLOR_ID_RED>;
+			function = LED_FUNCTION_INDICATOR;
+			function-enumerator = <1>;
+		};
+
+		led@8 {
+			reg = <8>;	/* segment 1 green */
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_INDICATOR;
+			function-enumerator = <1>;
+		};
+
+		led@9 {
+			reg = <9>;	/* segment 1 blue */
+			color = <LED_COLOR_ID_BLUE>;
+			function = LED_FUNCTION_INDICATOR;
+			function-enumerator = <1>;
+		};
+
+		led@10 {
+			reg = <10>;	/* segment 2 red */
+			color = <LED_COLOR_ID_RED>;
+			function = LED_FUNCTION_INDICATOR;
+			function-enumerator = <2>;
+		};
+
+		led@11 {
+			reg = <11>;	/* segment 2 green */
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_INDICATOR;
+			function-enumerator = <2>;
+		};
+
+		led@12 {
+			reg = <12>;	/* segment 2 blue */
+			color = <LED_COLOR_ID_BLUE>;
+			function = LED_FUNCTION_INDICATOR;
+			function-enumerator = <2>;
+		};
+
+		led@13 {
+			reg = <13>;	/* segment 3 red */
+			color = <LED_COLOR_ID_RED>;
+			function = LED_FUNCTION_INDICATOR;
+			function-enumerator = <3>;
+		};
+
+		led@14 {
+			reg = <14>;	/* segment 3 green */
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_INDICATOR;
+			function-enumerator = <3>;
+		};
+
+		led@15 {
+			reg = <15>;	/* segment 3 blue */
+			color = <LED_COLOR_ID_BLUE>;
+			function = LED_FUNCTION_INDICATOR;
+			function-enumerator = <3>;
+		};
+
+		led@16 {
+			reg = <16>;	/* segment 4 red */
+			color = <LED_COLOR_ID_RED>;
+			function = LED_FUNCTION_INDICATOR;
+			function-enumerator = <4>;
+		};
+
+		led@17 {
+			reg = <17>;	/* segment 4 green */
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_INDICATOR;
+			function-enumerator = <4>;
+		};
+
+		led@18 {
+			reg = <18>;	/* segment 4 blue */
+			color = <LED_COLOR_ID_BLUE>;
+			function = LED_FUNCTION_INDICATOR;
+			function-enumerator = <4>;
+		};
+
+		led@19 {
+			reg = <19>;	/* segment 5 red */
+			color = <LED_COLOR_ID_RED>;
+			function = LED_FUNCTION_INDICATOR;
+			function-enumerator = <5>;
+		};
+
+		led@20 {
+			reg = <20>;	/* segment 5 green */
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_INDICATOR;
+			function-enumerator = <5>;
+		};
+
+		led@21 {
+			reg = <21>;	/* segment 5 blue */
+			color = <LED_COLOR_ID_BLUE>;
+			function = LED_FUNCTION_INDICATOR;
+			function-enumerator = <5>;
+		};
+
+		led@22 {
+			reg = <22>;	/* segment 6 red */
+			color = <LED_COLOR_ID_RED>;
+			function = LED_FUNCTION_INDICATOR;
+			function-enumerator = <6>;
+		};
+
+		led@23 {
+			reg = <23>;	/* segment 6 green */
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_INDICATOR;
+			function-enumerator = <6>;
+		};
+
+		led@24 {
+			reg = <24>;	/* segment 6 blue */
+			color = <LED_COLOR_ID_BLUE>;
+			function = LED_FUNCTION_INDICATOR;
+			function-enumerator = <6>;
+		};
+
+		led@25 {
+			reg = <25>;	/* segment 7 red */
+			color = <LED_COLOR_ID_RED>;
+			function = LED_FUNCTION_INDICATOR;
+			function-enumerator = <7>;
+		};
+
+		led@26 {
+			reg = <26>;	/* segment 7 green */
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_INDICATOR;
+			function-enumerator = <7>;
+		};
+
+		led@27 {
+			reg = <27>;	/* segment 7 blue */
+			color = <LED_COLOR_ID_BLUE>;
+			function = LED_FUNCTION_INDICATOR;
+			function-enumerator = <7>;
+		};
+
+		led@28 {
+			reg = <28>;	/* segment 8 red */
+			color = <LED_COLOR_ID_RED>;
+			function = LED_FUNCTION_INDICATOR;
+			function-enumerator = <8>;
+		};
+
+		led@29 {
+			reg = <29>;	/* segment 8 green */
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_INDICATOR;
+			function-enumerator = <8>;
+		};
+
+		led@30 {
+			reg = <30>;	/* segment 8 blue */
+			color = <LED_COLOR_ID_BLUE>;
+			function = LED_FUNCTION_INDICATOR;
+			function-enumerator = <8>;
+		};
+
+		led@31 {
+			reg = <31>;	/* segment 9 red */
+			color = <LED_COLOR_ID_RED>;
+			function = LED_FUNCTION_INDICATOR;
+			function-enumerator = <9>;
+		};
+
+		led@32 {
+			reg = <32>;	/* segment 9 green */
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_INDICATOR;
+			function-enumerator = <9>;
+		};
+
+		led@33 {
+			reg = <33>;	/* segment 9 blue */
+			color = <LED_COLOR_ID_BLUE>;
+			function = LED_FUNCTION_INDICATOR;
+			function-enumerator = <9>;
+		};
+
+		led@34 {
+			reg = <34>;	/* segment 10 red */
+			color = <LED_COLOR_ID_RED>;
+			function = LED_FUNCTION_INDICATOR;
+			function-enumerator = <10>;
+		};
+
+		led@35 {
+			reg = <35>;	/* segment 10 green */
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_INDICATOR;
+			function-enumerator = <10>;
+		};
+
+		led@36 {
+			reg = <36>;	/* segment 10 blue */
+			color = <LED_COLOR_ID_BLUE>;
+			function = LED_FUNCTION_INDICATOR;
+			function-enumerator = <10>;
+		};
+
+		led@1 {
+			reg = <1>;	/* segment 11 red */
+			color = <LED_COLOR_ID_RED>;
+			function = LED_FUNCTION_INDICATOR;
+			function-enumerator = <11>;
+		};
+
+		led@2 {
+			reg = <2>;	/* segment 11 green */
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_INDICATOR;
+			function-enumerator = <11>;
+		};
+
+		led@3 {
+			reg = <3>;	/* segment 11 blue */
+			color = <LED_COLOR_ID_BLUE>;
+			function = LED_FUNCTION_INDICATOR;
+			function-enumerator = <11>;
+		};
 	};
 
 	light-sensor@44 {
@@ -308,6 +567,18 @@
 };
 
 &pio {
+	/*
+	 * IS31FL3236 SDB (high = run). Found as output-high before the kernel runs
+	 * (DIR/DOUT bit 4 set) [verified 2026-12-01]; the stock vendor flag 1 is not
+	 * GPIO_ACTIVE_LOW semantics. Mainline is31fl32xx has no SDB support, so hog it.
+	 */
+	led-sdb-hog {
+		gpio-hog;
+		gpios = <4 GPIO_ACTIVE_HIGH>;
+		output-high;
+		line-name = "led-sdb";
+	};
+
 	uart0_pins: uart0-pins {
 		pins-rx {
 			pinmux = <MT8516_PIN_62_URXD0__FUNC_URXD0>;

@@ -18,11 +18,11 @@ Tags: **[stock-dt]** read from Amazon's DTB, **[techo5]** from TECHO5's hardware
 
 | Bus | Addr | Device | Mainline driver | Notes |
 |---|---|---|---|---|
-| i2c0 | 0x18 | TLV320ADC3101 (DT says aic3101) | tlv320adc3xxx | reset GPIO2, shared with 0x1a [stock-dt, techo5] |
+| i2c0 | 0x18 | TLV320ADC3101 (DT says aic3101) | tlv320adc3xxx | reset GPIO2, shared with 0x1a [stock-dt, techo5]. No ACK on mainline with GPIO2 an input; stock 4.4 drives GPIO2 high yet also logs `AIC Write ... (no i2c device)` at probe [verified] |
 | i2c0 | 0x1a | TLV320ADC3101 | tlv320adc3xxx | driver claims reset GPIO exclusively: needs NONEXCLUSIVE patch |
-| i2c0 | 0x3f | IS31FL3236 LED driver | leds-is31fl32xx | SDB GPIO4, stock flag active-low [unverified polarity]; channel-offset 3 |
-| i2c0 | 0x44 | OPT3001 ALS | opt3001 | board variant |
-| i2c0 | 0x39 | TSL2572 ALS | tsl2772 | TECHO5 reports tsl2572 on their unit |
+| i2c0 | 0x3f | IS31FL3236(A) LED driver (write-only) | leds-is31fl32xx (`issi,is31fl3236a`) | Working on mainline [verified 2026-12-01]: 36 sysfs LEDs `<color>:indicator-<n>`. Segment n = channels 3n+4..3n+6 (R,G,B), segment 11 = channels 1..3; segment 0 between Vol-down and Mute, clockwise. SDB GPIO4 is high = run (found output-high before the kernel; hogged). Stock init traced under TWRP: reset, 0x00=1, ctrl=1 x36, update, 0x4b=1 (22 kHz). Stock frame white = R 0x0e G 0x26 B 0x18 after IDME calibration scaling |
+| i2c0 | 0x44 | OPT3001 ALS | opt3001 | board variant; absent on this unit (no ACK) [verified] |
+| i2c0 | 0x39 | TSL2572 ALS | tsl2772 | present on this unit, ID reg (0x12) reads 0x3d [verified]; TECHO5 reports tsl2572 too |
 | i2c1 | 0x57 | RT5738 Vproc | none | leave bus disabled |
 | i2c2 | 0x44 | TAS2770 amp | tas2770 | reset GPIO10, IRQ GPIO9 |
 | msdc0 | - | eMMC 4 GB, 8-bit, HS200 1.8 V in stock | mtk-sd | |
@@ -35,7 +35,7 @@ Tags: **[stock-dt]** read from Amazon's DTB, **[techo5]** from TECHO5's hardware
 | GPIO | Function | Polarity | Source |
 |---|---|---|---|
 | 2 | ADC3101 reset/enable (both) | stock flag 0 | stock-dt |
-| 4 | IS31FL3236 SDB | stock flag 1 (active-low), unverified | stock-dt |
+| 4 | IS31FL3236 SDB | high = run; output-high before the kernel [verified]. Stock flag 1 is not GPIO_ACTIVE_LOW semantics | stock-dt, verified |
 | 7 | volume up (KEY_VOLUMEUP) | active-low | stock-dt |
 | 9 | TAS2770 IRQ | | stock-dt |
 | 10 | TAS2770 reset | | stock-dt |
@@ -67,3 +67,8 @@ Decoded from stock `audiodefault` pinmux against mt8516-pinfunc.h:
 
 kb, dkb, lk_a, tee1, lk_b, tee2, expdb, misc (p8), persist (p9), boot_a/boot_b (p10/p11), swdl (p12, 32 MB), system_a/system_b (p13/p14), cache (p15, 32 MB), userdata (p16, 1.5 GB).
 Preloader in mmcblk0boot0; IDME in mmcblk0boot1 (MACs, Wi-Fi/BT RF cal, mic/LED cal, serial). GPT attribute bits are all zero on this unit.
+
+## I2C notes
+
+- MediaTek I2C does not do zero-length (SMBus quick) probes: plain `i2cdetect` shows nothing. Use `i2cdetect -r` (read probes); the IS31FL3236 is write-only, so check it with a write (`i2ctransfer -y 0 w1@0x3f 0x25`) [verified].
+- busybox `i2cset` parses the register argument as hex: `i2cset -y 0 0x3f 10 0` writes register 0x10, not 10. Always pass `0x..` [verified the hard way: decimal loops wrote PWM values into the IS31 LED control registers and disabled channels].

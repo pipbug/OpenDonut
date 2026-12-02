@@ -41,7 +41,7 @@ Bring-up uses `fastboot boot` from RAM if kaeru allows it; Fire OS stays in boot
 1. With user: UART0 TX pad (GPIO63), `fastboot getvar all`, test `boot-recovery.sh` once.
 2. Done: shell on ttyS0. Clock freeze and msdc2 `invalid index 176` fixed (kernel/patches/0001, 0002; candidates for upstream). MM power domain now off via SCPSYS (others were already off from LK; docs/hardware.md). Follow-ups: restore stock boot_b from backup; consider U-Boot chainload in boot_a to escape LK's inflate/size limits.
 3. Enable eMMC HS200 (`mmc-hs200-1_8v`, max-frequency 200 MHz) once HS52 is stable.
-4. Stage 2: enable i2c0/i2c2; probe TAS2770, IS31FL3236 (add led@N children, offset 3, 12 RGB clockwise), OPT3001/TSL2572; patch tlv320adc3xxx for a shared reset GPIO (GPIOD_FLAGS_BIT_NONEXCLUSIVE) or make it optional.
+4. Stage 2: i2c0 enabled; LED ring done (36 sysfs LEDs, docs/hardware.md); TSL2572 present at 0x39 (no OPT3001), enable `amstaos,tsl2572`; mic ADCs at 0x18/0x1a do not ACK yet (GPIO2 / MCLK?). Remaining: i2c2 + TAS2770; patch tlv320adc3xxx for a shared reset GPIO (GPIOD_FLAGS_BIT_NONEXCLUSIVE) or make it optional.
 5. Bluetooth: btmtksdio on mmc2 + `mediatek/mt7668pr2h.bin`.
 6. Audio: port MT8516 AFE (start from BayLibre 2019 series and coral linux-mtk mt8167 AFE), machine driver for TAS2770 (I2S_8CH, 96 kHz S24_LE) + 2x ADC3101 (TDM_RX, 4 ch) + AWB loopback for echo reference. Internal codec/jack later.
 7. Wi-Fi: decide between porting the vendor MT7668 driver (coral mt7668-wifi-mod) to 7.3 or another route. Biggest open item.
