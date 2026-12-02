@@ -18,7 +18,7 @@ Tags: **[stock-dt]** read from Amazon's DTB, **[techo5]** from TECHO5's hardware
 
 | Bus | Addr | Device | Mainline driver | Notes |
 |---|---|---|---|---|
-| i2c0 | 0x18 | TLV320ADC3101 (DT says aic3101) | tlv320adc3xxx | reset GPIO2, shared with 0x1a [stock-dt, techo5]. No ACK on mainline with GPIO2 an input; stock 4.4 drives GPIO2 high yet also logs `AIC Write ... (no i2c device)` at probe [verified] |
+| i2c0 | 0x18 | TLV320ADC3101 (DT says aic3101) | tlv320adc3xxx | reset GPIO2, shared with 0x1a [stock-dt, techo5]. NACK at 400 kHz, ACK at 100 kHz on mainline (both 0x18/0x1a) [verified 2026-12-02]; i2c0 runs at 100 kHz. Stock 4.4 logs `AIC Write ... (no i2c device)` at probe but ACKs later from TWRP. Stock keeps APLL2 -> I2S1 MCLK (apll12_div1, 12.288 MHz) running at idle with AFE_I2S_CON1 = 0x41a0b. TDM_RX BCK/LRCK pins do not toggle when the AFE TDM input runs alone (SoC not master on those pins) [verified] |
 | i2c0 | 0x1a | TLV320ADC3101 | tlv320adc3xxx | driver claims reset GPIO exclusively: needs NONEXCLUSIVE patch |
 | i2c0 | 0x3f | IS31FL3236(A) LED driver (write-only) | leds-is31fl32xx (`issi,is31fl3236a`) | Working on mainline [verified 2026-12-01]: 36 sysfs LEDs `<color>:indicator-<n>`. Segment n = channels 3n+4..3n+6 (R,G,B), segment 11 = channels 1..3; segment 0 between Vol-down and Mute, clockwise. SDB GPIO4 is high = run (found output-high before the kernel; hogged). Stock init traced under TWRP: reset, 0x00=1, ctrl=1 x36, update, 0x4b=1 (22 kHz). Stock frame white = R 0x0e G 0x26 B 0x18 after IDME calibration scaling |
 | i2c0 | 0x44 | OPT3001 ALS | opt3001 | board variant; absent on this unit (no ACK) [verified] |

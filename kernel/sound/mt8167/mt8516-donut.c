@@ -30,6 +30,21 @@ SND_SOC_DAILINK_DEFS(speaker_be,
 	DAILINK_COMP_ARRAY(COMP_CODEC(NULL, "tas2770 ASI1")),
 	DAILINK_COMP_ARRAY(COMP_EMPTY()));
 
+SND_SOC_DAILINK_DEFS(mic_fe,
+	DAILINK_COMP_ARRAY(COMP_CPU("TDM_IN")),
+	DAILINK_COMP_ARRAY(COMP_DUMMY()),
+	DAILINK_COMP_ARRAY(COMP_EMPTY()));
+
+/*
+ * Mic ADCs on TDM_RX (pins 101-103). Stock DT names two TLV320ADC3101 at
+ * i2c0 0x18/0x1a, but neither ACKs on this unit (mainline or stock 4.4), so
+ * start with a dummy codec: the SoC drives BCK/LRCK and we look for data.
+ */
+SND_SOC_DAILINK_DEFS(mic_be,
+	DAILINK_COMP_ARRAY(COMP_CPU("TDM_IN_IO")),
+	DAILINK_COMP_ARRAY(COMP_DUMMY()),
+	DAILINK_COMP_ARRAY(COMP_EMPTY()));
+
 static struct snd_soc_dai_link donut_dai_links[] = {
 	/* Front end: what userspace opens (hw:0,0) */
 	{
@@ -40,6 +55,15 @@ static struct snd_soc_dai_link donut_dai_links[] = {
 		.playback_only = 1,
 		SND_SOC_DAILINK_REG(speaker_fe),
 	},
+	/* Front end: mics (hw:0,1) */
+	{
+		.name = "Mic",
+		.stream_name = "Mic Capture",
+		.trigger = { SND_SOC_DPCM_TRIGGER_POST, SND_SOC_DPCM_TRIGGER_POST },
+		.dynamic = 1,
+		.capture_only = 1,
+		SND_SOC_DAILINK_REG(mic_fe),
+	},
 	/* Back end: HDMIO 8ch I2S out to the TAS2770; SoC is clock provider */
 	{
 		.name = "HDMIO-TAS2770",
@@ -48,6 +72,15 @@ static struct snd_soc_dai_link donut_dai_links[] = {
 		.dai_fmt = SND_SOC_DAIFMT_I2S | SND_SOC_DAIFMT_NB_NF |
 			   SND_SOC_DAIFMT_CBC_CFC,
 		SND_SOC_DAILINK_REG(speaker_be),
+	},
+	/* Back end: TDM_RX in from the mic ADCs; SoC is clock provider */
+	{
+		.name = "TDMIN-ADC",
+		.no_pcm = 1,
+		.capture_only = 1,
+		.dai_fmt = SND_SOC_DAIFMT_I2S | SND_SOC_DAIFMT_NB_NF |
+			   SND_SOC_DAIFMT_CBC_CFC,
+		SND_SOC_DAILINK_REG(mic_be),
 	},
 };
 
