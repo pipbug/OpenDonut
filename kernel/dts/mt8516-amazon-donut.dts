@@ -168,6 +168,63 @@
  * No clocks listed: CLK_TOP_SMI_MM exists only in the mt8167 clock driver.
  */
 &{/soc} {
+	/*
+	 * Audio front end. Driver: kernel/sound/mt8167, ported from MediaTek's AIoT BSP
+	 * (mtk-v5.10); compatible and clock-names match Amazon's stock DT. Clocks and
+	 * assigned parents from the BSP mt8516.dtsi (same mt8516-clk.h IDs as mainline).
+	 * tdm-out-mode / i2s-clock-modes values from the stock DT [stock-dt].
+	 */
+	afe: audio-controller@11140000 {
+		compatible = "mediatek,mt8167-afe-pcm";
+		#sound-dai-cells = <0>;
+		reg = <0 0x11140000 0 0x1000>,
+		      <0 0x11141000 0 0x9000>;
+		interrupts = <GIC_SPI 120 IRQ_TYPE_LEVEL_LOW>;
+		clocks = <&topckgen CLK_TOP_AUDIO>,
+			 <&topckgen CLK_TOP_APLL12_DIV0>,
+			 <&topckgen CLK_TOP_APLL12_DIV1>,
+			 <&topckgen CLK_TOP_APLL12_DIV2>,
+			 <&topckgen CLK_TOP_APLL12_DIV3>,
+			 <&topckgen CLK_TOP_APLL12_DIV4>,
+			 <&topckgen CLK_TOP_APLL12_DIV4B>,
+			 <&topckgen CLK_TOP_APLL12_DIV5>,
+			 <&topckgen CLK_TOP_APLL12_DIV5B>,
+			 <&topckgen CLK_TOP_APLL12_DIV6>,
+			 <&topckgen CLK_TOP_RG_AUD_SPDIF_IN>,
+			 <&topckgen CLK_TOP_RG_AUD_ENGEN1>,
+			 <&topckgen CLK_TOP_RG_AUD_ENGEN2>,
+			 <&topckgen CLK_TOP_RG_AUD1>,
+			 <&topckgen CLK_TOP_RG_AUD2>,
+			 <&topckgen CLK_TOP_AUD_I2S0_M_SEL>,
+			 <&topckgen CLK_TOP_AUD_I2S1_M_SEL>,
+			 <&topckgen CLK_TOP_AUD_I2S2_M_SEL>,
+			 <&topckgen CLK_TOP_AUD_I2S3_M_SEL>,
+			 <&topckgen CLK_TOP_AUD_I2S4_M_SEL>,
+			 <&topckgen CLK_TOP_AUD_I2S5_M_SEL>,
+			 <&topckgen CLK_TOP_AUD_SPDIF_B_SEL>,
+			 <&topckgen CLK_TOP_AUD_SPDIFIN_SEL>,
+			 <&topckgen CLK_TOP_UNIVPLL_D2>;
+		clock-names = "top_pdn_audio",
+			      "apll12_div0", "apll12_div1", "apll12_div2", "apll12_div3",
+			      "apll12_div4", "apll12_div4b", "apll12_div5", "apll12_div5b",
+			      "apll12_div6", "spdif_in", "engen1", "engen2", "aud1", "aud2",
+			      "i2s0_m_sel", "i2s1_m_sel", "i2s2_m_sel", "i2s3_m_sel",
+			      "i2s4_m_sel", "i2s5_m_sel", "spdif_b_sel", "spdifin_sel",
+			      "univpll_div2";
+		assigned-clocks = <&topckgen CLK_TOP_AUD1_SEL>,
+				  <&topckgen CLK_TOP_AUD2_SEL>,
+				  <&topckgen CLK_TOP_AUD_ENGEN1_SEL>,
+				  <&topckgen CLK_TOP_AUD_ENGEN2_SEL>;
+		assigned-clock-parents = <&topckgen CLK_TOP_APLL1>,
+					 <&topckgen CLK_TOP_APLL2>,
+					 <&topckgen CLK_TOP_RG_APLL1_D8_EN>,
+					 <&topckgen CLK_TOP_RG_APLL2_D8_EN>;
+		mediatek,tdm-out-mode = <1>;
+		mediatek,i2s-clock-modes = <0 1>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&audio_pins>;
+	};
+
 	scpsys: syscon@10006000 {
 		compatible = "mediatek,mt8167-scpsys", "syscon", "simple-mfd";
 		reg = <0 0x10006000 0 0x1000>;
@@ -609,6 +666,25 @@
 				 <MT8516_PIN_108_MSDC1_DAT2__FUNC_GPIO108>;
 			input-enable;
 			bias-pull-up;
+		};
+	};
+
+	/* Stock "audiodefault" group decoded [stock-dt]: I2S_8CH out to the TAS2770,
+	 * TDM_RX in from the two ADC3101s, I2S0 in and I2S3 out (peers unknown). */
+	audio_pins: audio-pins {
+		pins-audio {
+			pinmux = <MT8516_PIN_55_I2S_DATA_IN__FUNC_I2S_8CH_DO1>,
+				 <MT8516_PIN_56_I2S_LRCK__FUNC_I2S_8CH_LRCK>,
+				 <MT8516_PIN_57_I2S_BCK__FUNC_I2S_8CH_BCK>,
+				 <MT8516_PIN_25_EINT25__FUNC_I2S_8CH_MCK>,
+				 <MT8516_PIN_101_CMDAT1__FUNC_TDM_RX_BCK>,
+				 <MT8516_PIN_102_CMMCLK__FUNC_TDM_RX_LRCK>,
+				 <MT8516_PIN_103_CMPCLK__FUNC_TDM_RX_DI>,
+				 <MT8516_PIN_36_MRG_CLK__FUNC_I2S0_BCK>,
+				 <MT8516_PIN_37_MRG_SYNC__FUNC_I2S0_LRCK>,
+				 <MT8516_PIN_38_MRG_DI__FUNC_I2S0_DI>,
+				 <MT8516_PIN_20_EINT20__FUNC_I2S3_DO>;
+			drive-strength = <4>;
 		};
 	};
 

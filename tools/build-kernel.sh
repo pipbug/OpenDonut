@@ -41,6 +41,14 @@ mk=arch/arm64/boot/dts/mediatek/Makefile
 grep -q mt8516-amazon-donut.dtb $mk || echo 'dtb-$(CONFIG_ARCH_MEDIATEK) += mt8516-amazon-donut.dtb' >> $mk
 cp /bin/busybox donut/initramfs/busybox   # busybox-static (aarch64), gitignored
 
+# --- out-of-tree sources: MT8167/MT8516 AFE (kernel/sound/mt8167) ---
+mkdir -p sound/soc/mediatek/mt8167
+rsync -a --delete donut/kernel/sound/mt8167/ sound/soc/mediatek/mt8167/
+grep -q 'mt8167/Kconfig' sound/soc/mediatek/Kconfig ||
+    sed -i '/^config SND_SOC_MT8173$/i source "sound/soc/mediatek/mt8167/Kconfig"\n' sound/soc/mediatek/Kconfig
+grep -q 'CONFIG_SND_SOC_MT8167' sound/soc/mediatek/Makefile ||
+    echo 'obj-$(CONFIG_SND_SOC_MT8167) += mt8167/' >> sound/soc/mediatek/Makefile
+
 # --- kernel patches (idempotent: skip any that already reverse-apply cleanly) ---
 for p in donut/kernel/patches/*.patch; do
     [[ -e $p ]] || continue

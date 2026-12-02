@@ -15,3 +15,4 @@ Mainline Linux + HA voice satellite for the Echo Dot 3rd gen (donut, MT8516). St
 - New peripherals land `status = "disabled"` until probed on hardware.
 - Boot images only via tools/pack-boot.sh (MTK header, v0 header, stock ramdisk/tags offsets, kernel at 2 MiB-aligned 0x40200000, `bootopt=64S3,32N2,64N2`).
 - kaeru has no `fastboot boot`: test kernels by flashing boot_a (rollback: stock boot_a from the backup via kaeru fastboot). Never switch slots to test (preloader then loads lk_b).
+- `tools/donut-cycle.py flash` does the test cycle hands-free from a running mainline shell (misc BCB `bootonce-bootloader` -> fastboot -> flash boot_a -> boot log). A kernel that never reaches /init still needs Volume Down at power-on.

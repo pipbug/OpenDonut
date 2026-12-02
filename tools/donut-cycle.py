@@ -1,0 +1,114 @@
+#!/usr/bin/env python3
+"""Hands-free kernel test cycle for donut over UART0 + USB.
+
+  tools/donut-cycle.py fastboot            # running mainline shell -> kaeru fastboot
+  tools/donut-cycle.py flash [boot.img]    # -> fastboot, flash boot_a, reboot, capture boot log
+  tools/donut-cycle.py log [seconds]       # capture UART (answers the login shell's size query)
+
+Fastboot entry writes the AOSP BCB command "bootonce-bootloader" into misc offset 0
+(32-byte command field only; the slot BCB at 0x360 is untouched) and reboots. kaeru
+boots fastboot and clears the field [verified 2026-12-01]. Needs a reachable mainline
+shell on ttyS0: a kernel that never reaches /init still needs Volume Down at power-on.
+"""
+import glob
+import subprocess
+import sys
+import time
+
+import serial  # pyserial
+
+BAUD = 921600
+MISC = "/dev/mmcblk0p8"
+OUT = "out"
+
+
+def port():
+    ports = sorted(glob.glob("/dev/cu.usbserial-*") + glob.glob("/dev/ttyUSB*"))
+    if not ports:
+        sys.exit("no USB serial adapter found")
+    return ports[0]
+
+
+def sh(s, cmd, wait=2.0):
+    """Run cmd in the donut shell, return output until the next prompt or timeout."""
+    s.reset_input_buffer()
+    s.write((cmd + "\n").encode())
+    buf, end = b"", time.time() + wait
+    while time.time() < end:
+        buf += s.read(4096)
+        if buf.rstrip().endswith(b"\x1b[6n"):  # busybox prompt + cursor query
+            break
+    return buf.decode("latin1")
+
+
+def fastboot_devices():
+    r = subprocess.run(["fastboot", "devices"], capture_output=True, text=True)
+    return r.stdout.strip()
+
+
+def to_fastboot():
+    if fastboot_devices():
+        print("already in fastboot")
+        return
+    with serial.Serial(port(), BAUD, timeout=0.2) as s:
+        if "PARTNAME=misc" not in sh(s, f"grep PARTNAME /sys/class/block/{MISC[5:]}/uevent"):
+            sys.exit(f"{MISC} is not misc or no shell on UART; hold Volume Down at power-on instead")
+        # 19-byte command + NUL padding to the 32-byte field
+        sh(s, "printf 'bootonce-bootloader' > /tmp/bcb && "
+              "dd if=/dev/zero bs=1 count=13 >> /tmp/bcb 2>/dev/null && "
+              f"dd if=/tmp/bcb of={MISC} bs=32 count=1 conv=notrunc,fsync 2>/dev/null")
+        chk = sh(s, f"dd if={MISC} bs=32 count=1 2>/dev/null | head -c 19")
+        if "bootonce-bootloader" not in chk:
+            sys.exit("BCB write did not read back; not rebooting")
+        s.write(b"sync; reboot -f\n")
+    for _ in range(40):
+        time.sleep(1)
+        if fastboot_devices():
+            print("fastboot up")
+            return
+    sys.exit("no fastboot device after 40 s")
+
+
+def capture(seconds, path=None):
+    """Capture UART; answer the login shell's terminal-size query as 50x200."""
+    buf, answered = b"", False
+    with serial.Serial(port(), BAUD, timeout=0.2) as s:
+        end = time.time() + seconds
+        while time.time() < end:
+            buf += s.read(8192)
+            if not answered and b"\x1b[999;999H\x1b[6n" in buf:
+                s.write(b"\x1b[50;200R")
+                answered = True
+                end = min(end, time.time() + 1.5)
+    if path:
+        open(path, "wb").write(buf)
+    return buf
+
+
+def flash(img):
+    to_fastboot()
+    subprocess.run(["fastboot", "flash", "boot_a", img], check=True)
+    log = f"{OUT}/donut-uart-log.txt"
+    # start capturing before the reboot so the preloader/LK output is kept
+    import threading
+    t = threading.Thread(target=capture, args=(30, log))
+    t.start()
+    time.sleep(0.5)
+    subprocess.run(["fastboot", "reboot"], check=True)
+    t.join()
+    text = open(log, "rb").read().decode("latin1")
+    up = "donut: mainline" in text
+    print(f"boot log: {log} ({'shell reached' if up else 'NO SHELL: check the log'})")
+    sys.exit(0 if up else 1)
+
+
+if __name__ == "__main__":
+    cmd = sys.argv[1] if len(sys.argv) > 1 else ""
+    if cmd == "fastboot":
+        to_fastboot()
+    elif cmd == "flash":
+        flash(sys.argv[2] if len(sys.argv) > 2 else f"{OUT}/boot-donut.img")
+    elif cmd == "log":
+        sys.stdout.write(capture(float(sys.argv[2]) if len(sys.argv) > 2 else 10).decode("latin1"))
+    else:
+        sys.exit(__doc__)

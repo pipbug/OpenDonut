@@ -1,0 +1,8 @@
+config SND_SOC_MT8167
+	tristate "ASoC support for MediaTek MT8167/MT8516 AFE (NuEcho port)"
+	depends on ARCH_MEDIATEK || COMPILE_TEST
+	depends on COMMON_CLK
+	select REGMAP_MMIO
+	help
+	  Audio front end of the MediaTek MT8167/MT8516, ported from MediaTek's
+	  AIoT BSP kernel (mtk-v5.10) for the Echo Dot 3rd gen (donut).
