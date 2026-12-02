@@ -528,16 +528,20 @@
 		};
 	};
 
+	/* Board variant of the TSL2572; no ACK at 0x44 on this unit [verified] */
 	light-sensor@44 {
 		compatible = "ti,opt3001";
 		reg = <0x44>;
 		status = "disabled";
 	};
 
+	/*
+	 * Ambient light. ID reg 0x3d (Swordfish family) [verified]. No interrupt line in
+	 * the stock DT; stock also carries custom lux coefficients mainline cannot take.
+	 */
 	light-sensor@39 {
 		compatible = "amstaos,tsl2572";
 		reg = <0x39>;
-		status = "disabled";	/* board variant of opt3001; probe one */
 	};
 };
 

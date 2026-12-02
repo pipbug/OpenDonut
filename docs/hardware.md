@@ -22,7 +22,7 @@ Tags: **[stock-dt]** read from Amazon's DTB, **[techo5]** from TECHO5's hardware
 | i2c0 | 0x1a | TLV320ADC3101 | tlv320adc3xxx | driver claims reset GPIO exclusively: needs NONEXCLUSIVE patch |
 | i2c0 | 0x3f | IS31FL3236(A) LED driver (write-only) | leds-is31fl32xx (`issi,is31fl3236a`) | Working on mainline [verified 2026-12-01]: 36 sysfs LEDs `<color>:indicator-<n>`. Segment n = channels 3n+4..3n+6 (R,G,B), segment 11 = channels 1..3; segment 0 between Vol-down and Mute, clockwise. SDB GPIO4 is high = run (found output-high before the kernel; hogged). Stock init traced under TWRP: reset, 0x00=1, ctrl=1 x36, update, 0x4b=1 (22 kHz). Stock frame white = R 0x0e G 0x26 B 0x18 after IDME calibration scaling |
 | i2c0 | 0x44 | OPT3001 ALS | opt3001 | board variant; absent on this unit (no ACK) [verified] |
-| i2c0 | 0x39 | TSL2572 ALS | tsl2772 | present on this unit, ID reg (0x12) reads 0x3d [verified]; TECHO5 reports tsl2572 too |
+| i2c0 | 0x39 | TSL2572 ALS | tsl2772 (`amstaos,tsl2572`) | Working on mainline as iio:device0 [verified 2026-12-01]; ID 0x3d. Heavily attenuated by the top cover: driver default (2.73 ms, 1x) reads 0 indoors. At 0.699 s / 120x: room light ch0 ~31 ch1 3, phone flashlight on top ch0 ~865 ch1 ~217. `in_illuminance0_input` stays 0 (default lux coefficients assume a bare sensor); use raw ch0 or calibrate via `in_illuminance0_target_input` + `calibrate`. Stock's custom lux coefficients are a vendor format mainline cannot take. No IRQ in stock DT |
 | i2c1 | 0x57 | RT5738 Vproc | none | leave bus disabled |
 | i2c2 | 0x44 | TAS2770 amp | tas2770 | reset GPIO10, IRQ GPIO9 |
 | msdc0 | - | eMMC 4 GB, 8-bit, HS200 1.8 V in stock | mtk-sd | |
