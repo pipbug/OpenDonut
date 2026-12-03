@@ -15,7 +15,7 @@ while [ ! -S "$XDG_RUNTIME_DIR/pulse/native" ] && [ $i -lt 60 ]; do sleep 1; i=$
 cd "$LVA"
 exec "$LVA/.venv/bin/linux-voice-assistant" \
 	--name "${LVA_NAME:-Echo Dot}" \
-	--audio-input-device "Donut microphones" \
+	--audio-input-device "Donut microphones (echo cancelled)" \
 	--audio-output-device pulse/alsa_output.platform-sound.pro-output-0 \
 	--preferences-file "$HOME_LVA/preferences.json" \
 	--peripheral-volume-step 0.1 \

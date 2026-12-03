@@ -18,10 +18,11 @@ Works on hardware:
 | Storage | rootfs on system_b (1 GiB); state on userdata (ext4 at /data): Wi-Fi networks, BT pairings, ssh host keys, journal, mixer state, the voice satellite |
 | Access | USB networking (CDC-ECM, donut = 192.168.7.2): `adb connect 192.168.7.2:5555` (root, no auth) and ssh |
 | Voice | Linux Voice Assistant v2.0.0 with an audio-only libmpv; volume / action / mic-mute buttons and the 12-segment LED ring bridged to it |
+| Echo cancellation | donut-aec: mic 0 and the speaker loopback read from ALSA in lockstep, WebRTC AEC3, into PipeWire as "Donut microphones (echo cancelled)"; 31-36 dB on the device's own speech, wake word heard over it (details in HANDOFF.md) |
 | LEDs | IS31FL3236 ring at 22 kHz PWM (mainline fix, kernel/patches/0007) |
 | CPU | 598 / 747.5 / 1001 MHz (schedutil) at the bootloader's fixed 1.15 V; no Vproc driver yet |
 
-Not done yet: adopting and testing in Home Assistant, wake-word tuning, echo cancellation using the reference channel, eMMC HS200, CPU voltage scaling (frequencies above 1 GHz). Known issue: the Wi-Fi driver's probe fails on about 1 boot in 8 (cause unknown); a watchdog retries it about a minute after boot (rebind, then one reboot). Details, and how each item was verified: [HANDOFF.md](HANDOFF.md).
+Not done yet: adopting and testing in Home Assistant, wake-word tuning, eMMC HS200, CPU voltage scaling (frequencies above 1 GHz). Known issue: the Wi-Fi driver's probe fails on about 1 boot in 8 (cause unknown); a watchdog retries it about a minute after boot (rebind, then one reboot). Details, and how each item was verified: [HANDOFF.md](HANDOFF.md).
 
 ## Requirements
 
@@ -36,6 +37,7 @@ Not done yet: adopting and testing in Home Assistant, wake-word tuning, echo can
 tools/extract-wifi-fw.sh /path/to/your-backup/system_a.img   # MT7668 Wi-Fi firmware -> initramfs/firmware/ (gitignored)
 tools/build-kernel.sh      # kernel, DTB, initramfs, adbd, Wi-Fi module, BT firmware -> out/boot-donut.img
 tools/build-libmpv.sh      # audio-only FFmpeg + libmpv -> out/libmpv-bundle.tar.gz
+tools/build-aec.sh         # echo canceller (ALSA + WebRTC AEC3) -> out/donut-aec
 tools/build-rootfs.sh      # Debian trixie + rootfs/overlay -> out/rootfs-system_b.simg
 ```
 
@@ -81,7 +83,8 @@ These protect a device that cannot be recovered without the bootrom exploit:
 | kernel/sound/mt8167/ | vendored MT8167 AFE + donut machine driver |
 | initramfs/ | busybox initramfs: switch_root to system_b, rescue shell, USB gadget + adbd |
 | rootfs/overlay/ | Debian config: networking, persistence, MAC setup, PipeWire, voice satellite, buttons/LEDs |
-| tools/build-*.sh | kernel, libmpv, rootfs builds (Docker) |
+| aec/ | donut-aec echo canceller (C++, ALSA + WebRTC AEC3) |
+| tools/build-*.sh | kernel, libmpv, echo canceller, rootfs builds (Docker) |
 | tools/pack-boot.sh | Image + DTB -> LK-compatible boot.img (MTK header, stock offsets) |
 | tools/donut-cycle.py | fastboot entry and hands-free kernel test cycle |
 | tools/extract-wifi-fw.sh | Wi-Fi firmware from your own system_a backup |

@@ -35,10 +35,10 @@ ROOT=/build/rootfs-$SUITE
 IMG=/build/rootfs-system_b.img
 SIZE=1073741824                     # system_b is exactly 1 GiB
 
-for f in "$OUT/wlan_mt6632_sdio.ko" "$OUT/libmpv-bundle.tar.gz" /freedonut/initramfs/adbd \
+for f in "$OUT/wlan_mt6632_sdio.ko" "$OUT/libmpv-bundle.tar.gz" "$OUT/donut-aec" /freedonut/initramfs/adbd \
          /freedonut/initramfs/firmware/WIFI_RAM_CODE_MT7668.bin \
          /freedonut/initramfs/firmware/mediatek/mt7668pr2h.bin; do
-    [[ -f $f ]] || { echo "missing $f (run tools/build-kernel.sh / tools/extract-wifi-fw.sh / tools/build-libmpv.sh)"; exit 1; }
+    [[ -f $f ]] || { echo "missing $f (run tools/build-kernel.sh / tools/extract-wifi-fw.sh / tools/build-libmpv.sh / tools/build-aec.sh)"; exit 1; }
 done
 
 PKGS=(
@@ -86,13 +86,15 @@ chroot "$ROOT" useradd --system --uid 988 --gid 988 --no-create-home \
 install -d "$ROOT/var/lib/systemd/linger"
 : > "$ROOT/var/lib/systemd/linger/lva"
 install -D -m 0644 "$OUT/libmpv-bundle.tar.gz" "$ROOT/usr/local/share/freedonut/libmpv-bundle.tar.gz"
+# echo canceller (aec/donut-aec.cc, tools/build-aec.sh): links libasound2 + libwebrtc-audio-processing-1-3
+install -D -m 0755 "$OUT/donut-aec" "$ROOT/usr/local/bin/donut-aec"
 
 # --- services ---
 chroot "$ROOT" systemctl enable systemd-networkd systemd-resolved systemd-timesyncd \
     usb-gadget.service adbd.service wpa_supplicant@wlan0.service serial-getty@ttyS0.service \
     donut-wifi-mac.service donut-bt-addr.service donut-persist.service \
     donut-lva-setup.service linux-voice-assistant.service donut-buttons.service \
-    donut-wifi-watchdog.service
+    donut-wifi-watchdog.service donut-aec.service
 chroot "$ROOT" systemctl disable wpa_supplicant.service 2>/dev/null || true
 ln -sf /run/systemd/resolve/stub-resolv.conf "$ROOT/etc/resolv.conf"
 # per-device identity is generated on first boot, not baked into the image
