@@ -18,4 +18,6 @@ out/
 *uart*.bin
 initramfs/tiny*
 initramfs/adbd
+initramfs/hciprobe
+initramfs/firmware/
 initramfs/tone-*.wav

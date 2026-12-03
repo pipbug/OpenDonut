@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Hands-free kernel test cycle for donut over UART0 + USB.
 
-  tools/donut-cycle.py fastboot            # mainline (UART) or Fire OS/TWRP (adb) -> kaeru fastboot
+  tools/donut-cycle.py fastboot            # mainline (adb or UART) or Fire OS/TWRP (adb) -> kaeru fastboot
   tools/donut-cycle.py flash [boot.img]    # -> fastboot, flash boot_a, reboot, capture boot log
   tools/donut-cycle.py mainline            # same as flash with out/boot-donut.img
   tools/donut-cycle.py fireos              # -> fastboot, flash stock boot_a, wait for adb
@@ -57,8 +57,31 @@ def adb_state():
     return r.stdout.strip()  # "device" (Fire OS), "recovery" (TWRP) or ""
 
 
+def adb_mainline():
+    r = subprocess.run(["adb", "shell", "cat /proc/sys/kernel/osrelease; ls /data 2>&1"],
+                       capture_output=True, text=True).stdout
+    return r.startswith("7.") and "No such file" in r  # Fire OS is 4.4 with /data
+
+
 def adb_to_fastboot():
-    """Fire OS / TWRP: write the BCB with our static busybox (toybox dd did not stick)."""
+    """Write the BCB over adb and reboot: mainline (initramfs busybox, adbd from
+    initramfs/usb-gadget) or Fire OS / TWRP (our static busybox; toybox dd did not stick)."""
+    if adb_mainline():
+        script = (f"grep -q PARTNAME=misc /sys/class/block/{MISC[5:]}/uevent || exit 1; "
+                  "printf bootonce-bootloader > /tmp/bcb; "
+                  "dd if=/dev/zero bs=1 count=13 >> /tmp/bcb 2>/dev/null; "
+                  f"dd if=/tmp/bcb of={MISC} bs=32 count=1 conv=notrunc,fsync 2>/dev/null; sync; "
+                  f"dd if={MISC} bs=19 count=1 2>/dev/null")
+        out = subprocess.run(["adb", "shell", script], capture_output=True, text=True).stdout
+        if "bootonce-bootloader" not in out:
+            sys.exit(f"BCB write via adb did not read back ({out!r}); not rebooting")
+        # synchronous: a backgrounded reboot (even under setsid) dies with the
+        # adb shell session [verified 2026-12-02]; the connection just drops
+        try:
+            subprocess.run(["adb", "shell", "sync; reboot -f"], capture_output=True, timeout=10)
+        except subprocess.TimeoutExpired:
+            pass
+        return
     tmp = "/data/local/tmp" if adb_state() == "device" else "/tmp"
     bb = f"{tmp}/busybox"
     subprocess.run(["adb", "push", "initramfs/busybox", bb], check=True, capture_output=True)

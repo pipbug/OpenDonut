@@ -102,13 +102,28 @@ if [[ ! -x donut/initramfs/adbd || $at_stale == 1 ]]; then
           patch -p1 -R --dry-run -s -f < "/build/linux-$KVER/$p" >/dev/null 2>&1 ||
               patch -p1 -N -s < "/build/linux-$KVER/$p"
       done
-      mkdir -p b && cd b
+      # clean objects: Debian's makefile has no header dependencies (adb.h patches)
+      rm -rf b && mkdir b && cd b
       # property_get() reads PROP_<key> from the environment (Debian build)
       make -s -f ../debian/makefiles/adbd.mk SRCDIR="$PWD/.." android_arch=linux-arm CC=gcc \
           LDFLAGS=-static LIBS="liblog.a libfs_mgr.a libcutils.a libselinux.a libext4_utils.a \
-          -lbsd -lpcre -lresolv -lcrypto -lcap -ldl -lpthread" 2>/dev/null
+          -lbsd -lpcre -lresolv -lcrypto -lcap -ldl -lpthread" 2>&1 | grep -vE "warning|note:|^ |In function|In file" || true
       strip -o /nuecho/initramfs/adbd adbd )
 fi
+
+# --- Bluetooth: MT7668 firmware (linux-firmware, Redistributable per LICENCE.mediatek)
+#     and the hciprobe bring-up tool; both gitignored outputs ---
+LF_TAG=20240909
+BT_FW=donut/initramfs/firmware/mediatek/mt7668pr2h.bin
+BT_FW_SHA=465ed634c61b46b34bb21240736f33d3d347fefec7cbfbd1cb6e63334aec4cc9
+if ! echo "$BT_FW_SHA  $BT_FW" | sha256sum -c - >/dev/null 2>&1; then
+    mkdir -p "$(dirname "$BT_FW")"
+    wget -q -O "$BT_FW" \
+        "https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/plain/mediatek/mt7668pr2h.bin?h=$LF_TAG"
+    echo "$BT_FW_SHA  $BT_FW" | sha256sum -c -
+fi
+[[ donut/initramfs/hciprobe -nt donut/tools/hciprobe.c ]] ||
+    gcc -O2 -s -static -Wall -o donut/initramfs/hciprobe donut/tools/hciprobe.c
 
 # --- out-of-tree sources: MT8167/MT8516 AFE (kernel/sound/mt8167) ---
 mkdir -p sound/soc/mediatek/mt8167

@@ -19,3 +19,8 @@ file /bin/tinypcminfo donut/initramfs/tinypcminfo 0755 0 0
 file /usr/share/tone-1k.wav donut/initramfs/tone-1k.wav 0644 0 0
 file /bin/adbd donut/initramfs/adbd 0755 0 0
 file /bin/usb-gadget donut/initramfs/usb-gadget 0755 0 0
+file /bin/hciprobe donut/initramfs/hciprobe 0755 0 0
+dir /lib 0755 0 0
+dir /lib/firmware 0755 0 0
+dir /lib/firmware/mediatek 0755 0 0
+file /lib/firmware/mediatek/mt7668pr2h.bin donut/initramfs/firmware/mediatek/mt7668pr2h.bin 0644 0 0
