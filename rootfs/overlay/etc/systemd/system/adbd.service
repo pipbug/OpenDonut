@@ -4,9 +4,10 @@ After=usb-gadget.service network.target
 Wants=usb-gadget.service
 
 [Service]
-# property_get() reads PROP_<key> from the environment (Debian android-tools build)
-Environment=PROP_ro.secure=0 PROP_ro.debuggable=1 PROP_service.adb.tcp.port=5555 HOME=/root
-ExecStart=/usr/local/sbin/adbd
+# property_get() reads PROP_<key> from the environment (Debian android-tools build).
+# Through env(1): systemd rejects variable names with dots in Environment=, and
+# without PROP_ro.secure=0 adbd drops to uid 2000 [verified 2026-12-02].
+ExecStart=/usr/bin/env PROP_ro.secure=0 PROP_ro.debuggable=1 PROP_service.adb.tcp.port=5555 HOME=/root /usr/local/sbin/adbd
 Restart=on-failure
 
 [Install]

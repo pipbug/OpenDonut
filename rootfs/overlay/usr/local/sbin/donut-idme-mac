@@ -1,0 +1,35 @@
+#!/bin/sh
+# Apply the unit's own MAC addresses from IDME (LK exports /proc/device-tree/idme).
+# Per-unit data: only ever used at runtime, written to /run, never to disk.
+#   donut-idme-mac wifi   before the Wi-Fi module loads: wifi.cfg override
+#   donut-idme-mac bt     after bluetoothd: public BD address via btmgmt
+set -e
+
+# IDME value: 12 hex digits + NUL -> aa:bb:cc:dd:ee:ff, or fail if unusable
+idme_mac() {
+	v=$(tr -d '\000' < "/proc/device-tree/idme/$1/value" 2>/dev/null) || return 1
+	echo "$v" | grep -qiE '^[0-9a-f]{12}$' || return 1
+	case "$v" in 000000000000|[Ff][Ff][Ff][Ff][Ff][Ff][Ff][Ff][Ff][Ff][Ff][Ff]) return 1 ;; esac
+	[ $((0x${v%??????????} & 1)) -eq 0 ] || return 1	# unicast only
+	echo "$v" | sed 's/../&:/g; s/:$//' | tr 'A-F' 'a-f'
+}
+
+case "$1" in
+wifi)
+	mac=$(idme_mac mac_addr) || { echo "no usable IDME mac_addr; driver default kept"; exit 0; }
+	# the vendor driver reads wifi.cfg through request_firmware(): MacOverride/MacAddr
+	# in a copy under /run, which firmware_class searches before /lib/firmware
+	mkdir -p /run/donut-firmware
+	{ grep -vE '^(MacOverride|MacAddr)[[:space:]]' /usr/lib/firmware/wifi.cfg; echo "MacOverride 1"; echo "MacAddr $mac"; } \
+		> /run/donut-firmware/wifi.cfg
+	printf /run/donut-firmware > /sys/module/firmware_class/parameters/path
+	echo "Wi-Fi MAC from IDME applied" ;;
+bt)
+	mac=$(idme_mac bt_mac_addr) || { echo "no usable IDME bt_mac_addr; controller default kept"; exit 0; }
+	btmgmt --index 0 power off >/dev/null
+	btmgmt --index 0 public-addr "$mac" >/dev/null
+	btmgmt --index 0 power on >/dev/null
+	echo "BT address from IDME applied" ;;
+*)
+	echo "usage: $0 wifi|bt" >&2; exit 2 ;;
+esac

@@ -1,0 +1,13 @@
+[Unit]
+Description=Wi-Fi MAC address from IDME (wifi.cfg override for the MT7668 driver)
+DefaultDependencies=no
+Before=systemd-modules-load.service
+After=systemd-tmpfiles-setup-dev-early.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/donut-idme-mac wifi
+
+[Install]
+WantedBy=sysinit.target

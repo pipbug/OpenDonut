@@ -74,7 +74,8 @@ install -m 0644 /nuecho/initramfs/firmware/mediatek/mt7668pr2h.bin "$ROOT/usr/li
 
 # --- services ---
 chroot "$ROOT" systemctl enable systemd-networkd systemd-resolved systemd-timesyncd \
-    usb-gadget.service adbd.service wpa_supplicant@wlan0.service serial-getty@ttyS0.service
+    usb-gadget.service adbd.service wpa_supplicant@wlan0.service serial-getty@ttyS0.service \
+    donut-wifi-mac.service donut-bt-addr.service
 chroot "$ROOT" systemctl disable wpa_supplicant.service 2>/dev/null || true
 ln -sf /run/systemd/resolve/stub-resolv.conf "$ROOT/etc/resolv.conf"
 # per-device identity is generated on first boot, not baked into the image

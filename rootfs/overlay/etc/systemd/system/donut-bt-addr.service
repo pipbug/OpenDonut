@@ -1,0 +1,12 @@
+[Unit]
+Description=Bluetooth public address from IDME
+After=bluetooth.service
+Wants=bluetooth.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/donut-idme-mac bt
+
+[Install]
+WantedBy=bluetooth.target
