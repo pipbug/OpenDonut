@@ -1,0 +1,42 @@
+#!/bin/sh
+# Reboot once when Wi-Fi did not come up at boot.
+#
+# The MT7668 vendor driver's probe fails on roughly 1 boot in 15 (no wlan0;
+# HANDOFF.md, Wi-Fi known issues). Unloading it after a failed probe oopses,
+# so a reboot is the only safe retry. A marker on /data allows one reboot:
+# a second failure in a row leaves the device up (adb/USB still work) instead
+# of looping. Any boot with Wi-Fi clears the marker.
+#
+# Test without the real interface: IFACE=wlan9 DRY_RUN=1 donut-wifi-watchdog
+set -eu
+IFACE=${IFACE:-wlan0}
+DEADLINE=${DEADLINE:-60}		# seconds of uptime to wait for the interface
+MARK=/data/freedonut/wifi-watchdog-rebooted
+
+uptime_s() { cut -d. -f1 /proc/uptime; }
+
+while [ ! -e "/sys/class/net/$IFACE" ] && [ "$(uptime_s)" -lt "$DEADLINE" ]; do
+	sleep 2
+done
+
+if [ -e "/sys/class/net/$IFACE" ]; then
+	[ -e "$MARK" ] && { rm -f "$MARK"; echo "$IFACE up again after the watchdog reboot"; }
+	exit 0
+fi
+
+echo "$IFACE missing after ${DEADLINE}s of uptime (Wi-Fi driver probe failed?)"
+if ! mountpoint -q /data; then
+	echo "/data not mounted: cannot guard against a reboot loop, not rebooting"
+	exit 0
+fi
+if [ -e "$MARK" ]; then
+	echo "already rebooted once for this ($(cat "$MARK")); staying up"
+	exit 0
+fi
+date -Is > "$MARK"
+if [ "${DRY_RUN:-0}" = 1 ]; then
+	echo "DRY_RUN: would reboot now"
+	exit 0
+fi
+echo "rebooting once to retry the Wi-Fi probe"
+systemctl reboot
