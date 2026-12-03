@@ -1,5 +1,5 @@
 [Unit]
-Description=Reboot once if Wi-Fi (wlan0) did not come up at boot
+Description=Retry the Wi-Fi probe (rebind, then reboot once) if wlan0 did not come up at boot
 After=donut-persist.service donut-wifi-mac.service
 RequiresMountsFor=/data
 
