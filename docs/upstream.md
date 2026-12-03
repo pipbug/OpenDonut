@@ -37,6 +37,12 @@ Status: **ready** = small, self-contained, verified on hardware; **needs work**
 | mt8516-amazon-donut.dts | Board DT: UART, eMMC, SDIO (MT7668), keys, LED ring, TSL2572, TAS2770, SCPSYS MM domain | needs work: dt-bindings for `amzn,donut*` compatibles (vendor prefix `amzn` exists), drop bring-up comments, `make dtbs_check` clean; audio nodes wait for the AFE |
 | mt8516.dtsi power domains | SCPSYS controller (mt8167 compatible, same die) for the MM domain | idea: decide mt8516 vs mt8167 compatible upstream; needs SMI_MM clock in the mt8516 clock driver |
 
+## LEDs (drivers/leds, list: linux-leds)
+
+| Patch | What | Evidence | Status |
+|---|---|---|---|
+| kernel/patches/0007 | leds-is31fl32xx: `issi,22khz-pwm` is written in `parse_dt()`, then `init_regs()` software-resets the chip and the PWM falls back to 3 kHz, so the property never takes effect (audible capacitor whine on donut). Move the write after the reset, as Amazon's firmware does. | PWM whine reported by the user; fixed build has no warnings | ready once confirmed by ear; add `Fixes:` for the commit that added `issi,22khz-pwm` |
+
 ## USB (drivers/usb/musb, list: linux-usb)
 
 | Item | What | Status |

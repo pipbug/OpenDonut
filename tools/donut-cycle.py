@@ -72,7 +72,7 @@ def adb_mainline():
                            capture_output=True, text=True, timeout=10).stdout
     except subprocess.TimeoutExpired:
         return None
-    return r.startswith("7.") and "No such file" in r  # Fire OS is 4.4 with /data
+    return r.startswith("7.")  # Fire OS runs 4.4 (mainline now has /data too)
 
 
 def adb_to_fastboot():
