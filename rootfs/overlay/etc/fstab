@@ -1,0 +1,2 @@
+# NuEcho rootfs (system_b, ext4 label set by tools/build-rootfs.sh)
+LABEL=nuecho_b	/	ext4	defaults,noatime,errors=remount-ro	0	1

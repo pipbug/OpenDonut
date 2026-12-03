@@ -1,5 +1,8 @@
 #!/bin/busybox sh
-# Stage 1 donut initramfs: get a shell on UART0, keep eMMC untouched.
+# donut initramfs: mount the Debian rootfs on system_b and switch_root into
+# systemd. Rescue (no rootfs, mount failure, or Enter pressed on the UART within
+# 2 s): stay here with a shell on ttyS0 plus the USB gadget and adbd. eMMC is
+# only ever mounted, never written, from here.
 /bin/busybox --install -s /bin
 mount -t proc proc /proc
 mount -t sysfs sysfs /sys
@@ -7,15 +10,40 @@ mount -t devtmpfs devtmpfs /dev 2>/dev/null
 mount -t pstore pstore /sys/fs/pstore 2>/dev/null
 mkdir -p /dev/pts && mount -t devpts devpts /dev/pts 2>/dev/null
 
-echo "donut: mainline $(uname -r) up" > /dev/kmsg
-echo "board: $(cat /proc/device-tree/model 2>/dev/null)" > /dev/kmsg
+log() { echo "donut: $*" > /dev/kmsg; }
+log "mainline $(uname -r) up"
+log "board: $(cat /proc/device-tree/model 2>/dev/null)"
 
-# USB network gadget + adbd over TCP; failures go to the kernel log
-/bin/usb-gadget &
+rescue() {
+	log "rescue shell: $*"
+	# USB network gadget + adbd over TCP; failures go to the kernel log
+	/bin/usb-gadget &
+	# console is ttyS0 if LK's console= args didn't win; fall back to it explicitly
+	exec setsid cttyhack sh -l </dev/ttyS0 >/dev/ttyS0 2>&1
+}
 
-# Wi-Fi: MT7668 vendor driver in /lib/modules (bring-up: load by hand with
-#   insmod /lib/modules/wlan_mt6632_sdio.ko
-# until probe is proven; a crash in probe must not cost a reflash)
+# partition by GPT name: device numbering is not an interface
+part() {
+	for u in /sys/class/block/mmcblk0p*/uevent; do
+		grep -qx "PARTNAME=$1" "$u" && { echo "/dev/$(sed -n 's/^DEVNAME=//p' "$u")"; return; }
+	done
+}
 
-# console is ttyS0 if LK's console= args didn't win; fall back to it explicitly
-exec setsid cttyhack sh -l </dev/ttyS0 >/dev/ttyS0 2>&1
+# eMMC may still be probing
+i=0
+while [ -z "$(part system_b)" ] && [ $i -lt 30 ]; do sleep 0.1; i=$((i + 1)); done
+root=$(part system_b)
+[ -n "$root" ] || rescue "no system_b partition"
+
+echo "donut: press Enter within 2 s for the initramfs shell" > /dev/ttyS0
+if read -t 2 _ </dev/ttyS0; then
+	rescue "requested on the UART"
+fi
+
+mkdir -p /newroot
+mount -t ext4 -o rw,noatime "$root" /newroot 2>/dev/null || rescue "cannot mount $root"
+[ -x /newroot/sbin/init ] || { umount /newroot; rescue "no /sbin/init on $root"; }
+
+log "switching to $root"
+for d in dev proc sys; do mount --move /$d /newroot/$d; done
+exec switch_root /newroot /sbin/init

@@ -9,6 +9,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         cpio kmod python3 rsync xz-utils gzip wget ca-certificates gnupg \
         device-tree-compiler mkbootimg busybox-static file \
         libbsd-dev libpcre3-dev libcap-dev git \
+        mmdebstrap debian-archive-keyring android-sdk-libsparse-utils e2fsprogs \
     && rm -rf /var/lib/apt/lists/*
 
 # Ubuntu's mkbootimg imports AOSP's gki module (only used to sign v4 boot images) but

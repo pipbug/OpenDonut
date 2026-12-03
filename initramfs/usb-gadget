@@ -9,9 +9,12 @@
 # DMA or PIO), while f_ecm with its queued requests moved 120k packets with
 # 0 errors and 60/60 random pushes passed over TCP [verified 2026-12-02].
 #
-# Started in the background by /init; logs to the kernel log.
+# Started in the background by /init (rescue: full setup); the rootfs runs
+# "usb-gadget gadget" from usb-gadget.service (configfs + bind only; networkd
+# and adbd.service do the rest there). Logs to the kernel log.
 
 log() { echo "usb-gadget: $*" > /dev/kmsg; }
+mode=${1:-full}
 
 G=/sys/kernel/config/usb_gadget/donut
 
@@ -45,6 +48,8 @@ ln -s functions/ecm.usb0 configs/c.1/
 udc=$(ls /sys/class/udc 2>/dev/null | head -n 1)
 [ -n "$udc" ] || { log "no UDC (usb0 not probed?)"; exit 1; }
 echo "$udc" > UDC || { log "bind to $udc failed"; exit 1; }
+
+[ "$mode" = gadget ] && { log "ecm gadget bound to $udc"; exit 0; }
 
 ifname=$(cat functions/ecm.usb0/ifname)
 ip addr add 192.168.7.2/24 dev "$ifname" && ip link set "$ifname" up || {

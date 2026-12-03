@@ -126,9 +126,9 @@ fi
     gcc -O2 -s -static -Wall -o donut/initramfs/hciprobe donut/tools/hciprobe.c
 
 # --- Wi-Fi: MediaTek MT7668 vendor driver (GPLv2/BSD), coral mt7668-wifi-mod at a
-#     pinned commit + tools/patches/mt7668-wifi-mod-*.patch; module goes into the
-#     initramfs (gitignored). Firmware comes from the unit's own Fire OS backup:
-#     tools/extract-wifi-fw.sh (not redistributable, never committed). ---
+#     pinned commit + tools/patches/mt7668-wifi-mod-*.patch; the module and the
+#     firmware (tools/extract-wifi-fw.sh, from the unit's own Fire OS backup, not
+#     redistributable) go into the rootfs (tools/build-rootfs.sh), not the Image. ---
 WIFI_SRC=/build/mt7668-wifi-mod
 WIFI_REV=50e077977859e95b8f8250d1b59b17ebd7ec08a3
 if [[ ! -d $WIFI_SRC/.git ]]; then
@@ -139,17 +139,7 @@ fi
   for p in /build/linux-$KVER/donut/tools/patches/mt7668-wifi-mod-*.patch; do
       git apply "$p"
   done )
-WIFI_KO=donut/initramfs/wlan_mt6632_sdio.ko
-# second initramfs list (CONFIG_INITRAMFS_SOURCE): only what exists, so the first
-# Image link works before the module is built
-gen_wifi_list() {
-    { echo "dir /lib/modules 0755 0 0"
-      [[ -f $WIFI_KO ]] && echo "file /lib/modules/wlan_mt6632_sdio.ko $WIFI_KO 0644 0 0"
-      for f in donut/initramfs/firmware/*; do
-          [[ -f $f ]] && echo "file /lib/firmware/$(basename "$f") $f 0644 0 0"
-      done; } > donut/initramfs/wifi.list
-}
-gen_wifi_list
+WIFI_KO=/nuecho/out/wlan_mt6632_sdio.ko	# installed into the rootfs by tools/build-rootfs.sh
 
 # --- out-of-tree sources: MT8167/MT8516 AFE (kernel/sound/mt8167) ---
 mkdir -p sound/soc/mediatek/mt8167
@@ -188,12 +178,8 @@ make -j"$J" ${*:-Image modules mediatek/mt8516-amazon-donut.dtb}
 # --- Wi-Fi module (needs the built tree: Module.symvers, CFG80211=y) ---
 make -j"$J" M="$WIFI_SRC" CONFIG_MTK_COMBO_WIFI_HIF=sdio CONFIG_MTK_WIFI_ONLY=m modules \
     2>&1 | grep -E "error|undefined|WARNING: modpost" || true
+mkdir -p /nuecho/out
 strip --strip-debug -o "$WIFI_KO" "$WIFI_SRC/wlan_mt6632_sdio.ko"
-[[ -f donut/initramfs/firmware/WIFI_RAM_CODE_MT7668.bin ]] ||
-    echo "WARNING: no Wi-Fi firmware in initramfs/firmware: run tools/extract-wifi-fw.sh on the host"
-# the module joined the initramfs after the Image was linked: relink with it
-gen_wifi_list
-make -j"$J" Image
 
 # --- pack ---
 mkdir -p "$OUT"

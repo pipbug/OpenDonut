@@ -1,0 +1,6 @@
+# Wi-Fi (MT7668, wlan_mt6632_sdio); association by wpa_supplicant@wlan0
+[Match]
+Name=wlan0
+
+[Network]
+DHCP=yes

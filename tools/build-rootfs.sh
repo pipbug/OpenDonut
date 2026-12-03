@@ -1,0 +1,91 @@
+#!/usr/bin/env bash
+# Build the NuEcho Debian 13 (trixie, arm64) rootfs for system_b.
+#
+# On the Mac (or any docker host), after tools/build-kernel.sh:
+#   tools/build-rootfs.sh            -> out/rootfs-system_b.simg (sparse ext4, 1 GiB)
+#   fastboot flash system_b out/rootfs-system_b.simg
+#
+# - packages from deb.debian.org via mmdebstrap (InRelease checked against
+#   debian-archive-keyring); minbase + what the voice satellite stack needs
+# - device config from rootfs/overlay/ (in the repo, no secrets)
+# - kernel modules (make modules_install) + the MT7668 Wi-Fi module built by
+#   tools/build-kernel.sh, depmod'ed for 7.3.7
+# - firmware: Wi-Fi from tools/extract-wifi-fw.sh (this unit's own backup, not
+#   redistributable), BT from linux-firmware (fetched by build-kernel.sh)
+# - static adbd + usb-gadget from the initramfs build, as systemd services
+# Wi-Fi credentials are never part of the image: add them on the device.
+# Needs a privileged container (mmdebstrap mounts /proc etc. in the chroot).
+set -euo pipefail
+
+KVER=7.3.7
+SUITE=trixie
+REPO=$(cd "$(dirname "$0")/.." && pwd)
+
+if [[ "${1:-}" != "--inside" ]]; then
+    docker image inspect nuecho-build >/dev/null 2>&1 || docker build -t nuecho-build "$REPO/tools"
+    exec docker run --rm -t --privileged \
+        -v nuecho-linux:/build \
+        -v "$REPO":/nuecho \
+        nuecho-build /nuecho/tools/build-rootfs.sh --inside
+fi
+
+SRC=/build/linux-$KVER
+OUT=/nuecho/out
+ROOT=/build/rootfs-$SUITE
+IMG=/build/rootfs-system_b.img
+SIZE=1073741824                     # system_b is exactly 1 GiB
+
+for f in "$OUT/wlan_mt6632_sdio.ko" /nuecho/initramfs/adbd \
+         /nuecho/initramfs/firmware/WIFI_RAM_CODE_MT7668.bin \
+         /nuecho/initramfs/firmware/mediatek/mt7668pr2h.bin; do
+    [[ -f $f ]] || { echo "missing $f (run tools/build-kernel.sh / tools/extract-wifi-fw.sh)"; exit 1; }
+done
+
+PKGS=(
+    systemd-sysv udev dbus kmod systemd-resolved systemd-timesyncd
+    iproute2 iputils-ping iw wpasupplicant
+    bluez alsa-utils
+    procps less vim-tiny ca-certificates openssh-server
+)
+
+rm -rf "$ROOT"
+mmdebstrap --mode=root --variant=minbase --aptopt='APT::Install-Recommends "false"' \
+    --include="$(IFS=,; echo "${PKGS[*]}")" \
+    --customize-hook='echo "root filesystem: $1"' \
+    "$SUITE" "$ROOT" http://deb.debian.org/debian
+
+# --- device config (no secrets in the repo) ---
+cp -a /nuecho/rootfs/overlay/. "$ROOT"/
+install -m 0755 /nuecho/initramfs/usb-gadget "$ROOT/usr/local/sbin/usb-gadget"
+install -m 0755 /nuecho/initramfs/adbd "$ROOT/usr/local/sbin/adbd"
+chmod 0600 "$ROOT/etc/wpa_supplicant/wpa_supplicant-wlan0.conf"
+
+# --- kernel modules + Wi-Fi module ---
+make -C "$SRC" -s INSTALL_MOD_PATH="$ROOT/usr" INSTALL_MOD_STRIP=1 modules_install
+install -D -m 0644 "$OUT/wlan_mt6632_sdio.ko" "$ROOT/usr/lib/modules/$KVER/extra/wlan_mt6632_sdio.ko"
+depmod -b "$ROOT/usr" "$KVER"
+
+# --- firmware ---
+install -d "$ROOT/usr/lib/firmware/mediatek"
+for f in /nuecho/initramfs/firmware/*; do
+    [[ -f $f ]] && install -m 0644 "$f" "$ROOT/usr/lib/firmware/"
+done
+install -m 0644 /nuecho/initramfs/firmware/mediatek/mt7668pr2h.bin "$ROOT/usr/lib/firmware/mediatek/"
+
+# --- services ---
+chroot "$ROOT" systemctl enable systemd-networkd systemd-resolved systemd-timesyncd \
+    usb-gadget.service adbd.service wpa_supplicant@wlan0.service serial-getty@ttyS0.service
+chroot "$ROOT" systemctl disable wpa_supplicant.service 2>/dev/null || true
+ln -sf /run/systemd/resolve/stub-resolv.conf "$ROOT/etc/resolv.conf"
+# per-device identity is generated on first boot, not baked into the image
+: > "$ROOT/etc/machine-id"
+rm -f "$ROOT"/etc/ssh/ssh_host_*
+chroot "$ROOT" systemctl enable ssh-hostkeys.service
+rm -rf "$ROOT"/var/cache/apt/archives/*.deb "$ROOT"/var/lib/apt/lists/*
+
+# --- image: ext4 sized to the partition, then sparse for fastboot ---
+rm -f "$IMG"
+truncate -s "$SIZE" "$IMG"
+mke2fs -q -t ext4 -L nuecho_b -m 1 -d "$ROOT" "$IMG"
+img2simg "$IMG" "$OUT/rootfs-system_b.simg"
+echo "rootfs: $(du -sh "$ROOT" | cut -f1) used; $(ls -l "$OUT/rootfs-system_b.simg" | awk '{print $5}') bytes sparse"
