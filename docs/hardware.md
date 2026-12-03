@@ -82,3 +82,9 @@ Preloader in mmcblk0boot0; IDME in mmcblk0boot1 (MACs, Wi-Fi/BT RF cal, mic/LED 
 - AFE: TDM_IN_CON1 = 0x2701 (enable, 32-bit word, 32-BCK slots, 4 ch per SDATA, I2S bit clear), CONN_TDMIN_CON = 0x8, memif HDMI_IN_2CH.
 - ADCs (both TLV320ADC3101, identical except slot offset) page 0: 0x04=0x07 (CODEC_CLKIN=PLL, PLL_CLKIN=BCLK), 0x05=0x91 (PLL on, P=1 R=1), 0x06=0x28 (J=40), 0x12=0x8a (NADC 10 on), 0x13=0x84 (MADC 4 on), 0x14=0x80 (AOSR 128), 0x15=0x80, 0x16=0x04, 0x1a=0x01, 0x1b=0x71 (DSP, 32-bit, BCLK/WCLK in, DOUT tri-state), 0x1c=0x00 / 0x40 (data offset: 0x18 slots 0-1, 0x1a slots 2-3), 0x1d=0x02, 0x1e=0x01, 0x21=0x10, 0x26=0x02, 0x35=0x12, 0x36=0x02, 0x37=0x02, 0x3b=0x44, 0x3d=0x02, 0x51=0xc2 (both ADCs on), 0x58=0x7f, 0x60=0x7f; flags 0x24=0xcc when running. Page 1: 0x33=0x50 (MICBIAS), 0x34=0x36=0x37=0x39=0x3f, 0x3b=0x3c=0x18 (PGA 12 dB), 0x3e=0x03.
 - Stock kernel log: `dai_set_pll mux=0x7 in=2048000 out=16000`; "AIC Write dev 0x2/0x3 ... no i2c device" refers to ADCs 3/4 of other variants, not these.
+
+## Bluetooth (MT7668 SDIO function 2) [verified 2026-12-02, mainline]
+
+- SDIO func 1 = 037a:7608 (Wi-Fi), func 2 = 037a:7668 (BT, btmtksdio). Firmware mediatek/mt7668pr2h.bin (linux-firmware, Redistributable).
+- Controller: HCI 8 rev 0x1818, LMP 9 subver 0x0517, manufacturer 70 (MediaTek). RX works: 81 LE advertisers in 10 s at -47..-100 dBm.
+- BD address from the controller looks unprogrammed; stock's comes from IDME [inferred].

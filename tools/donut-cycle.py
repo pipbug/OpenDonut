@@ -58,21 +58,32 @@ def adb_state():
 
 
 def adb_mainline():
-    r = subprocess.run(["adb", "shell", "cat /proc/sys/kernel/osrelease; ls /data 2>&1"],
-                       capture_output=True, text=True).stdout
+    """True on mainline (7.x, no /data); None if adb does not answer."""
+    try:
+        r = subprocess.run(["adb", "shell", "cat /proc/sys/kernel/osrelease; ls /data 2>&1"],
+                           capture_output=True, text=True, timeout=10).stdout
+    except subprocess.TimeoutExpired:
+        return None
     return r.startswith("7.") and "No such file" in r  # Fire OS is 4.4 with /data
 
 
 def adb_to_fastboot():
     """Write the BCB over adb and reboot: mainline (initramfs busybox, adbd from
     initramfs/usb-gadget) or Fire OS / TWRP (our static busybox; toybox dd did not stick)."""
-    if adb_mainline():
+    mainline = adb_mainline()
+    if mainline is None:
+        return False  # adbd not answering (mainline adbd can wedge): caller uses UART
+    if mainline:
         script = (f"grep -q PARTNAME=misc /sys/class/block/{MISC[5:]}/uevent || exit 1; "
                   "printf bootonce-bootloader > /tmp/bcb; "
                   "dd if=/dev/zero bs=1 count=13 >> /tmp/bcb 2>/dev/null; "
                   f"dd if=/tmp/bcb of={MISC} bs=32 count=1 conv=notrunc,fsync 2>/dev/null; sync; "
                   f"dd if={MISC} bs=19 count=1 2>/dev/null")
-        out = subprocess.run(["adb", "shell", script], capture_output=True, text=True).stdout
+        try:
+            out = subprocess.run(["adb", "shell", script], capture_output=True, text=True,
+                                 timeout=15).stdout
+        except subprocess.TimeoutExpired:
+            return False
         if "bootonce-bootloader" not in out:
             sys.exit(f"BCB write via adb did not read back ({out!r}); not rebooting")
         # synchronous: a backgrounded reboot (even under setsid) dies with the
@@ -81,7 +92,7 @@ def adb_to_fastboot():
             subprocess.run(["adb", "shell", "sync; reboot -f"], capture_output=True, timeout=10)
         except subprocess.TimeoutExpired:
             pass
-        return
+        return True
     tmp = "/data/local/tmp" if adb_state() == "device" else "/tmp"
     bb = f"{tmp}/busybox"
     subprocess.run(["adb", "push", "initramfs/busybox", bb], check=True, capture_output=True)
@@ -94,14 +105,14 @@ def adb_to_fastboot():
     if "bootonce-bootloader" not in out:
         sys.exit(f"BCB write via adb did not read back ({out!r}); not rebooting")
     subprocess.run(["adb", "reboot"])
+    return True
 
 
 def to_fastboot():
     if fastboot_devices():
         print("already in fastboot")
         return
-    if adb_state() in ("device", "recovery"):
-        adb_to_fastboot()
+    if adb_state() in ("device", "recovery") and adb_to_fastboot():
         for _ in range(60):
             time.sleep(1)
             if fastboot_devices():
