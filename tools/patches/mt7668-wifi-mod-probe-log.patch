@@ -1,0 +1,81 @@
+diff --git a/include/debug.h b/include/debug.h
+index e9b17a6..325f6e1 100644
+--- a/include/debug.h
++++ b/include/debug.h
+@@ -71,7 +71,7 @@
+ #define BUILD_QA_DBG 0
+ #endif
+ 
+-#define DBG_DISABLE_ALL_LOG             1
++#define DBG_DISABLE_ALL_LOG             0
+ 
+ /*******************************************************************************
+ *                    E X T E R N A L   R E F E R E N C E S
+diff --git a/os/linux/gl_init.c b/os/linux/gl_init.c
+index 8d307d0..b542651 100644
+--- a/os/linux/gl_init.c
++++ b/os/linux/gl_init.c
+@@ -1185,16 +1185,11 @@ VOID wlanDebugInit(VOID)
+ 		aucDebugModule[i] = CFG_DEFAULT_DBG_LEVEL;
+ #else
+ 
+-	for (i = 0; i < DBG_MODULE_NUM; i++) {
+-		aucDebugModule[i] = DBG_CLASS_ERROR |
+-			DBG_CLASS_WARN | DBG_CLASS_STATE | DBG_CLASS_EVENT | DBG_CLASS_INFO;
+-	}
+-	aucDebugModule[DBG_TX_IDX] &= ~(DBG_CLASS_EVENT | DBG_CLASS_INFO);
+-	aucDebugModule[DBG_RX_IDX] &= ~(DBG_CLASS_EVENT | DBG_CLASS_INFO);
+-	aucDebugModule[DBG_REQ_IDX] &= ~(DBG_CLASS_EVENT | DBG_CLASS_INFO);
++	/* FreeDonut: errors and warnings only (info dumps the whole config, MAC
++	 * included, on every probe) */
++	for (i = 0; i < DBG_MODULE_NUM; i++)
++		aucDebugModule[i] = DBG_CLASS_ERROR | DBG_CLASS_WARN;
+ 	aucDebugModule[DBG_INTR_IDX] = 0;
+-	aucDebugModule[DBG_MEM_IDX] = DBG_CLASS_ERROR | DBG_CLASS_WARN;
+-	aucDebugModule[DBG_REQ_IDX] = DBG_CLASS_MASK;
+ 
+ #endif
+ #endif /* DBG */
+@@ -2222,7 +2217,7 @@ WLAN_STATUS wlanExtractBufferBin(P_ADAPTER_T prAdapter)
+ 				pucConfigBuf, MAX_EEPROM_BUFFER_SIZE, &u4ContentLen, prGlueInfo->prDev) == 0) {
+ 				DBGLOG(INIT, INFO, "request file done\n");
+ 			} else {
+-				DBGLOG(INIT, INFO, "can't find file\n");
++				DBGLOG(INIT, ERROR, "can't find file %s\n", aucEeprom);
+ 				kalMemFree(pucConfigBuf, VIR_MEM_TYPE, MAX_EEPROM_BUFFER_SIZE);
+ 				goto label_exit;
+ 			}
+@@ -2575,8 +2570,10 @@ static INT_32 wlanProbe(PVOID pvData, PVOID pvDriverData)
+ 
+ #if CFG_SUPPORT_BUFFER_MODE
+ #if (CFG_EFUSE_BUFFER_MODE_DELAY_CAL == 1)
+-		if (wlanDownloadBufferBin(prAdapter) != WLAN_STATUS_SUCCESS)
++		if (wlanDownloadBufferBin(prAdapter) != WLAN_STATUS_SUCCESS) {
++			DBGLOG(INIT, ERROR, "wlanProbe: wlanDownloadBufferBin() failed\n");
+ 			return -1;
++		}
+ 
+ #endif
+ #endif
+@@ -2600,7 +2597,7 @@ static INT_32 wlanProbe(PVOID pvData, PVOID pvDriverData)
+ 			prGlueInfo->prDevHandler->dev_addr, ETH_ALEN);
+ 
+ #if CFG_SHOW_MACADDR_SOURCE
+-			DBGLOG(INIT, ERROR, "MAC address: " MACSTR,
++			DBGLOG(INIT, INFO, "MAC address: " MACSTR,
+ 			MAC2STR(prAdapter->rWifiVar.aucMacAddress));
+ #endif
+ 
+diff --git a/os/linux/gl_kal.c b/os/linux/gl_kal.c
+index f1080d3..65ba549 100644
+--- a/os/linux/gl_kal.c
++++ b/os/linux/gl_kal.c
+@@ -4170,7 +4170,7 @@ INT_32 kalRequestFirmware(const PUINT_8 pucPath, PUINT_8 pucData, UINT_32 u4Size
+ 	ret = REQUEST_FIRMWARE(&fw, pucPath, dev);
+ 
+ 	if (ret != 0) {
+-		DBGLOG(INIT, INFO, "kalRequestFirmware %s Fail, errno[%d]!!\n", pucPath, ret);
++		DBGLOG(INIT, ERROR, "kalRequestFirmware %s Fail, errno[%d]!!\n", pucPath, ret);
+ 		pucData = NULL;
+ 		*pu4ReadSize = 0;
+ 		release_firmware(fw);
