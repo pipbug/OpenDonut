@@ -201,6 +201,9 @@ static const struct {
 	{ "O05 I05 Switch", 1 },
 	{ "O06 I06 Switch", 1 },
 	{ "ASI1 Sel", 1 },	/* "Left" */
+	/* Fire OS's amp level; loudness is then set in software (LVA's volume) */
+	{ "Speaker Playback Volume", 161 },
+	{ "Amp Gain Volume", 16 },
 	{ "ADC1 Left Input DIF_2L_3L Capture Switch", 1 },
 	{ "ADC1 Right Input DIF_2R_3R Capture Switch", 1 },
 	{ "ADC1 Left Input DIF_2L_3L Capture Volume", 1 },	/* 0 dB, not -6 */
