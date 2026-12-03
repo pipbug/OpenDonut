@@ -1,16 +1,21 @@
 #!/bin/sh
-# Reboot once when Wi-Fi did not come up at boot.
+# Retry the Wi-Fi probe when Wi-Fi did not come up at boot.
 #
 # The MT7668 vendor driver's probe fails on roughly 1 boot in 15 (no wlan0;
-# HANDOFF.md, Wi-Fi known issues). Unloading it after a failed probe oopses,
-# so a reboot is the only safe retry. A marker on /data allows one reboot:
-# a second failure in a row leaves the device up (adb/USB still work) instead
-# of looping. Any boot with Wi-Fi clears the marker.
+# HANDOFF.md, Wi-Fi known issues). Since tools/patches/mt7668-wifi-mod-probe-
+# unwind.patch a failed probe cleans up after itself, so the first retry is a
+# rebind of the SDIO function. If that does not bring the interface up either,
+# reboot once: a marker on /data allows one reboot, a second failure in a row
+# leaves the device up (adb/USB still work) instead of looping. Any boot with
+# Wi-Fi clears the marker.
 #
 # Test without the real interface: IFACE=wlan9 DRY_RUN=1 donut-wifi-watchdog
+# Test the rebind: `options wlan_mt6632_sdio test_fail_probe=1` in modprobe.d
 set -eu
 IFACE=${IFACE:-wlan0}
 DEADLINE=${DEADLINE:-60}		# seconds of uptime to wait for the interface
+FUNC=${FUNC:-mmc1:0001:1}		# MT7668 Wi-Fi SDIO function (BT is :2)
+DRV=/sys/bus/sdio/drivers/wlan
 MARK=/data/freedonut/wifi-watchdog-rebooted
 
 uptime_s() { cut -d. -f1 /proc/uptime; }
@@ -25,6 +30,19 @@ if [ -e "/sys/class/net/$IFACE" ]; then
 fi
 
 echo "$IFACE missing after ${DEADLINE}s of uptime (Wi-Fi driver probe failed?)"
+if [ "${DRY_RUN:-0}" != 1 ] && [ -d "$DRV" ] && [ ! -e "/sys/bus/sdio/devices/$FUNC/driver" ]; then
+	echo "rebinding $FUNC to retry the probe"
+	echo "$FUNC" > "$DRV/bind" 2>/dev/null || echo "rebind: probe failed again"
+	n=0
+	while [ ! -e "/sys/class/net/$IFACE" ] && [ $n -lt 15 ]; do
+		sleep 2; n=$((n + 1))
+	done
+	if [ -e "/sys/class/net/$IFACE" ]; then
+		echo "$IFACE up after the rebind"
+		systemctl restart "wpa_supplicant@$IFACE" || true
+		exit 0
+	fi
+fi
 if ! mountpoint -q /data; then
 	echo "/data not mounted: cannot guard against a reboot loop, not rebooting"
 	exit 0

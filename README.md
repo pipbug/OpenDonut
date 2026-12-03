@@ -21,7 +21,7 @@ Works on hardware:
 | LEDs | IS31FL3236 ring at 22 kHz PWM (mainline fix, kernel/patches/0007) |
 | CPU | 598 / 747.5 / 1001 MHz (schedutil) at the bootloader's fixed 1.15 V; no Vproc driver yet |
 
-Not done yet: adopting and testing in Home Assistant, wake-word tuning, echo cancellation using the reference channel, eMMC HS200, CPU voltage scaling (frequencies above 1 GHz). Known issue: the Wi-Fi driver's probe fails on about 1 boot in 8 (no wlan0 until reboot). Details, and how each item was verified: [HANDOFF.md](HANDOFF.md).
+Not done yet: adopting and testing in Home Assistant, wake-word tuning, echo cancellation using the reference channel, eMMC HS200, CPU voltage scaling (frequencies above 1 GHz). Known issue: the Wi-Fi driver's probe fails on about 1 boot in 8 (cause unknown); a watchdog retries it about a minute after boot (rebind, then one reboot). Details, and how each item was verified: [HANDOFF.md](HANDOFF.md).
 
 ## Requirements
 

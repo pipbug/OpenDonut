@@ -1,0 +1,220 @@
+diff -ru a/os/linux/gl_init.c b/os/linux/gl_init.c
+--- a/os/linux/gl_init.c	2026-12-03 11:44:05
++++ b/os/linux/gl_init.c	2026-12-03 11:45:09
+@@ -119,6 +119,12 @@
+ /* MODULE_LICENSE("MTK Propietary"); */
+ MODULE_LICENSE("Dual BSD/GPL");
+ 
++/* FreeDonut: make the next N probes fail at the buffer-bin step, to test the
++ * probe unwind and a rebind without waiting for the real (rare) failure. */
++static unsigned int test_fail_probe;
++module_param(test_fail_probe, uint, 0644);
++MODULE_PARM_DESC(test_fail_probe, "fail the next N probes after the firmware starts (testing)");
++
+ #ifdef CFG_DRIVER_INF_NAME_CHANGE
+ char *gprifnamesta = "";
+ char *gprifnamep2p = "";
+@@ -2376,6 +2382,77 @@
+ * \retval negative value Failed
+ */
+ /*----------------------------------------------------------------------------*/
++/*
++ * FreeDonut: undo a probe that failed before wlanNetRegister(). wlanRemove()
++ * cannot: it returns at once while u4WlanDevNum is 0, so the threads, the
++ * started adapter and the IRQ used to outlive the failed probe (a rebind then
++ * could not work and rmmod oopsed). Same order as wlanRemove(), without the
++ * steps that only exist once the netdev is registered.
++ */
++static VOID wlanProbeUnwind(struct wireless_dev *prWdev, P_GLUE_INFO_T prGlueInfo,
++			    BOOL fgIrq, BOOL fgTasklets, BOOL fgStarted, BOOL fgThreads)
++{
++	P_ADAPTER_T prAdapter;
++	BOOLEAN fgResult = FALSE;
++
++	if (prWdev == NULL || prGlueInfo == NULL)
++		return;
++	prAdapter = prGlueInfo->prAdapter;
++
++	down(&g_halt_sem);
++	g_u4HaltFlag = 1;
++
++	if (fgThreads) {
++		set_bit(GLUE_FLAG_HALT_BIT, &prGlueInfo->ulFlag);
++#if CFG_SUPPORT_MULTITHREAD
++		wake_up_interruptible(&prGlueInfo->waitq_hif);
++		wait_for_completion_interruptible(&prGlueInfo->rHifHaltComp);
++		wake_up_interruptible(&prGlueInfo->waitq_rx);
++		wait_for_completion_interruptible(&prGlueInfo->rRxHaltComp);
++#endif
++		wake_up_interruptible(&prGlueInfo->waitq);
++		wait_for_completion_interruptible(&prGlueInfo->rHaltComp);
++
++		flush_work(&prGlueInfo->rTxMsduFreeWork);
++		cancel_delayed_work_sync(&prGlueInfo->rRxPktDeAggWork);
++
++		prGlueInfo->main_thread = NULL;
++#if CFG_SUPPORT_MULTITHREAD
++		prGlueInfo->hif_thread = NULL;
++		prGlueInfo->rx_thread = NULL;
++		prGlueInfo->u4TxThreadPid = 0xffffffff;
++		prGlueInfo->u4HifThreadPid = 0xffffffff;
++#endif
++		if (HAL_IS_TX_DIRECT(prAdapter) && prAdapter->fgTxDirectInited) {
++			timer_delete_sync(&prAdapter->rTxDirectSkbTimer);
++			timer_delete_sync(&prAdapter->rTxDirectHifTimer);
++		}
++	}
++
++	wlanWakeLockUninit(prGlueInfo);
++
++	if (fgStarted) {
++		wlanAdapterStop(prAdapter);
++		HAL_LP_OWN_SET(prAdapter, &fgResult);
++		DBGLOG(INIT, WARN, "wlanProbe unwind: adapter stopped, LP own %d\n", fgResult);
++	}
++
++	if (fgIrq)
++		glBusFreeIrq(prWdev->netdev, prGlueInfo);
++	glBusRelease(prWdev->netdev);
++
++	up(&g_halt_sem);
++
++	wlanNetDestroy(prWdev);
++
++	if (fgTasklets) {
++		tasklet_kill(&prGlueInfo->rTxCompleteTask);
++		tasklet_kill(&prGlueInfo->rRxTask);
++	}
++
++	gprWdev->netdev = NULL;
++}
++
+ static INT_32 wlanProbe(PVOID pvData, PVOID pvDriverData)
+ {
+ 	struct wireless_dev *prWdev = NULL;
+@@ -2387,6 +2464,9 @@
+ 	BOOL bRet = FALSE;
+ 	P_REG_INFO_T prRegInfo;
+ 	UINT_8 i = 0;
++	/* how far the probe got, for wlanProbeUnwind() */
++	BOOL fgIrq = FALSE, fgTasklets = FALSE, fgStarted = FALSE, fgThreads = FALSE;
++	BOOL fgRegistered = FALSE;
+ #if (MTK_WCN_HIF_SDIO && CFG_WMT_WIFI_PATH_SUPPORT)
+ 	INT_32 i4RetVal = 0;
+ #endif
+@@ -2428,7 +2508,8 @@
+ 		prGlueInfo = (P_GLUE_INFO_T) wiphy_priv(prWdev->wiphy);
+ 		if (prGlueInfo == NULL) {
+ 			DBGLOG(INIT, ERROR, "wlanProbe: get wiphy_priv() fail\n");
+-			return -1;
++			i4Status = -EIO;
++			break;
+ 		}
+ 
+ 		gPrDev = prGlueInfo->prDevHandler;
+@@ -2442,6 +2523,7 @@
+ 			DBGLOG(INIT, ERROR, "wlanProbe: Set IRQ error\n");
+ 			break;
+ 		}
++		fgIrq = TRUE;
+ 
+ 		prGlueInfo->i4DevIdx = i4DevIdx;
+ 
+@@ -2501,9 +2583,12 @@
+ 
+ 		tasklet_init(&prGlueInfo->rRxTask, halRxTasklet, (unsigned long)prGlueInfo);
+ 		tasklet_init(&prGlueInfo->rTxCompleteTask, halTxCompleteTasklet, (unsigned long)prGlueInfo);
++		fgTasklets = TRUE;
+ 
+ 		if (wlanAdapterStart(prAdapter, prRegInfo) != WLAN_STATUS_SUCCESS)
+ 			i4Status = -EIO;
++		else
++			fgStarted = TRUE;
+ 
+ 		if (i4Status < 0)
+ 			break;
+@@ -2543,6 +2628,7 @@
+ 		prGlueInfo->hif_thread = kthread_run(hif_thread, prGlueInfo->prDevHandler, "hif_thread");
+ 		prGlueInfo->rx_thread = kthread_run(rx_thread, prGlueInfo->prDevHandler, "rx_thread");
+ #endif
++		fgThreads = TRUE;
+ 
+ 
+ 		/* TODO the change schedule API shall be provided by OS glue layer */
+@@ -2570,9 +2656,16 @@
+ 
+ #if CFG_SUPPORT_BUFFER_MODE
+ #if (CFG_EFUSE_BUFFER_MODE_DELAY_CAL == 1)
++		if (test_fail_probe) {
++			test_fail_probe--;
++			DBGLOG(INIT, ERROR, "wlanProbe: test_fail_probe: failing the buffer-bin step\n");
++			i4Status = -EIO;
++			break;
++		}
+ 		if (wlanDownloadBufferBin(prAdapter) != WLAN_STATUS_SUCCESS) {
+ 			DBGLOG(INIT, ERROR, "wlanProbe: wlanDownloadBufferBin() failed\n");
+-			return -1;
++			i4Status = -EIO;
++			break;
+ 		}
+ 
+ #endif
+@@ -2632,6 +2725,7 @@
+ 			DBGLOG(INIT, ERROR, "wlanProbe: Cannot register the net_device context to the kernel\n");
+ 			break;
+ 		}
++		fgRegistered = TRUE;
+ 		/* 4 <4> Register early suspend callback */
+ #if CFG_ENABLE_EARLY_SUSPEND
+ 		glRegisterEarlySuspend(&wlan_early_suspend_desc, wlan_early_suspend, wlan_late_resume);
+@@ -2680,7 +2774,9 @@
+ #endif
+ 	} while (FALSE);
+ 
+-	/* Configure 5G band for registered wiphy */
++	/* Configure 5G band for registered wiphy (prAdapter is NULL if the probe
++	 * failed early) */
++	if (i4Status == 0) {
+ 	if (prAdapter->fgEnable5GBand)
+ 		prWdev->wiphy->bands[KAL_BAND_5GHZ] = &mtk_band_5ghz;
+ 	else
+@@ -2696,6 +2792,7 @@
+ 		else
+ 			gprP2pRoleWdev[i]->wiphy->bands[KAL_BAND_5GHZ] = NULL;
+ 	}
++	}
+ 
+ 	if (i4Status == 0) {
+ #if CFG_SUPPORT_AGPS_ASSIST
+@@ -2778,11 +2875,10 @@
+ #endif
+ 		DBGLOG(INIT, LOUD, "wlanProbe: probe success\n");
+ 	} else {
+-		if (prGlueInfo == NULL)
+-			return -1;
+-
+-		glBusFreeIrq(prGlueInfo->prDevHandler, prGlueInfo);
+-		DBGLOG(INIT, LOUD, "wlanProbe: probe failed\n");
++		/* once registered, the glue's wlanRemove() call tears it all down */
++		if (!fgRegistered)
++			wlanProbeUnwind(prWdev, prGlueInfo, fgIrq, fgTasklets, fgStarted, fgThreads);
++		DBGLOG(INIT, ERROR, "wlanProbe: probe failed (%d)\n", i4Status);
+ 	}
+ 
+ 	return i4Status;
+diff -ru a/os/linux/hif/sdio/sdio.c b/os/linux/hif/sdio/sdio.c
+--- a/os/linux/hif/sdio/sdio.c	2026-12-03 11:44:05
++++ b/os/linux/hif/sdio/sdio.c	2026-12-03 11:44:32
+@@ -368,7 +368,11 @@
+ 	if (pfWlanProbe((PVOID) func, (PVOID) id->driver_data) != WLAN_STATUS_SUCCESS) {
+ 		/* printk(KERN_WARNING DRV_NAME"pfWlanProbe fail!call pfWlanRemove()\n"); */
+ 		pfWlanRemove();
+-		ret = -1;
++		/* as mtk_sdio_remove() does, so a later bind starts from scratch */
++		sdio_claim_host(func);
++		sdio_disable_func(func);
++		sdio_release_host(func);
++		ret = -EIO;
+ 	}
+ 
+ out:
