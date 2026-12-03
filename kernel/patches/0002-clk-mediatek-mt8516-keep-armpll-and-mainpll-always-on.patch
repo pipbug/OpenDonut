@@ -1,4 +1,4 @@
-From: NuEcho <noreply@example.invalid>
+From: FreeDonut <noreply@example.invalid>
 Subject: [PATCH] clk: mediatek: mt8516: keep armpll and mainpll always on
 
 Nothing claims armpll (CPU clock via ifr_mux1_sel, no cpufreq) or mainpll

@@ -2,9 +2,9 @@
 # Build the donut mainline kernel + boot image.
 #
 # On the Mac (or any docker host): tools/build-kernel.sh [make targets...]
-#   - builds the nuecho-build image if missing
-#   - kernel tree lives on the docker volume "nuecho-linux" (case-sensitive)
-#   - repo is bind-mounted at /nuecho; artifacts land in out/
+#   - builds the freedonut-build image if missing
+#   - kernel tree lives on the docker volume "freedonut-linux" (case-sensitive)
+#   - repo is bind-mounted at /freedonut; artifacts land in out/
 # Inside the container it re-execs itself with --inside.
 set -euo pipefail
 
@@ -12,16 +12,16 @@ KVER=7.3.7
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 
 if [[ "${1:-}" != "--inside" ]]; then
-    docker image inspect nuecho-build >/dev/null 2>&1 || docker build -t nuecho-build "$REPO/tools"
+    docker image inspect freedonut-build >/dev/null 2>&1 || docker build -t freedonut-build "$REPO/tools"
     exec docker run --rm -t \
-        -v nuecho-linux:/build \
-        -v "$REPO":/nuecho \
-        nuecho-build /nuecho/tools/build-kernel.sh --inside "$@"
+        -v freedonut-linux:/build \
+        -v "$REPO":/freedonut \
+        freedonut-build /freedonut/tools/build-kernel.sh --inside "$@"
 fi
 shift
 
 SRC=/build/linux-$KVER
-OUT=/nuecho/out
+OUT=/freedonut/out
 J=$(nproc)
 
 # --- source: fetch + verify against kernel.org's sha256sums once ---
@@ -35,7 +35,7 @@ fi
 cd "$SRC"
 
 # --- wire the repo in (idempotent) ---
-ln -sfn /nuecho donut
+ln -sfn /freedonut donut
 cp donut/kernel/dts/mt8516-amazon-donut.dts arch/arm64/boot/dts/mediatek/
 mk=arch/arm64/boot/dts/mediatek/Makefile
 grep -q mt8516-amazon-donut.dtb $mk || echo 'dtb-$(CONFIG_ARCH_MEDIATEK) += mt8516-amazon-donut.dtb' >> $mk
@@ -60,8 +60,8 @@ if [[ ! -x donut/initramfs/tinyplay || $ta_stale == 1 ]]; then
       done
       lib="src/pcm.c src/pcm_hw.c src/pcm_plugin.c src/mixer.c src/mixer_hw.c src/mixer_plugin.c src/snd_card_plugin.c src/limits.c"
       for u in tinyplay tinycap tinymix tinypcminfo; do
-          gcc -O2 -s -static -Iinclude -o "/nuecho/initramfs/$u" "utils/$u.c" $lib -ldl 2>/dev/null ||
-              gcc -O2 -s -static -Iinclude -o "/nuecho/initramfs/$u" "utils/$u.c" $lib -ldl
+          gcc -O2 -s -static -Iinclude -o "/freedonut/initramfs/$u" "utils/$u.c" $lib -ldl 2>/dev/null ||
+              gcc -O2 -s -static -Iinclude -o "/freedonut/initramfs/$u" "utils/$u.c" $lib -ldl
       done )
 fi
 # 2 s, 1 kHz sine at -20 dBFS, 48 kHz S16 stereo
@@ -108,7 +108,7 @@ if [[ ! -x donut/initramfs/adbd || $at_stale == 1 ]]; then
       make -s -f ../debian/makefiles/adbd.mk SRCDIR="$PWD/.." android_arch=linux-arm CC=gcc \
           LDFLAGS=-static LIBS="liblog.a libfs_mgr.a libcutils.a libselinux.a libext4_utils.a \
           -lbsd -lpcre -lresolv -lcrypto -lcap -ldl -lpthread" 2>&1 | grep -vE "warning|note:|^ |In function|In file" || true
-      strip -o /nuecho/initramfs/adbd adbd )
+      strip -o /freedonut/initramfs/adbd adbd )
 fi
 
 # --- Bluetooth: MT7668 firmware (linux-firmware, Redistributable per LICENCE.mediatek)
@@ -139,7 +139,7 @@ fi
   for p in /build/linux-$KVER/donut/tools/patches/mt7668-wifi-mod-*.patch; do
       git apply "$p"
   done )
-WIFI_KO=/nuecho/out/wlan_mt6632_sdio.ko	# installed into the rootfs by tools/build-rootfs.sh
+WIFI_KO=/freedonut/out/wlan_mt6632_sdio.ko	# installed into the rootfs by tools/build-rootfs.sh
 
 # --- out-of-tree sources: MT8167/MT8516 AFE (kernel/sound/mt8167) ---
 mkdir -p sound/soc/mediatek/mt8167
@@ -178,12 +178,12 @@ make -j"$J" ${*:-Image modules mediatek/mt8516-amazon-donut.dtb}
 # --- Wi-Fi module (needs the built tree: Module.symvers, CFG80211=y) ---
 make -j"$J" M="$WIFI_SRC" CONFIG_MTK_COMBO_WIFI_HIF=sdio CONFIG_MTK_WIFI_ONLY=m modules \
     2>&1 | grep -E "error|undefined|WARNING: modpost" || true
-mkdir -p /nuecho/out
+mkdir -p /freedonut/out
 strip --strip-debug -o "$WIFI_KO" "$WIFI_SRC/wlan_mt6632_sdio.ko"
 
 # --- pack ---
 mkdir -p "$OUT"
 cp arch/arm64/boot/Image arch/arm64/boot/dts/mediatek/mt8516-amazon-donut.dtb "$OUT/"
 dtc -I dtb -O dts -q "$OUT/mt8516-amazon-donut.dtb" >/dev/null
-cd "$OUT" && /nuecho/tools/pack-boot.sh Image mt8516-amazon-donut.dtb boot-donut.img
+cd "$OUT" && /freedonut/tools/pack-boot.sh Image mt8516-amazon-donut.dtb boot-donut.img
 echo "kernel $(cat "$SRC/include/config/kernel.release")"

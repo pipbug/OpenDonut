@@ -1,4 +1,4 @@
-# NuEcho handoff (2026-11-30)
+# FreeDonut handoff (2026-11-30)
 
 Goal: Echo Dot 3rd gen (D9N29T, "donut", MT8516) as a Home Assistant voice satellite on a mainline kernel (target v7.3.7) with our own userspace. Fire OS and Amazon's 4.4.22 kernel are to be removed entirely; TWRP stays in swdl.
 
@@ -54,11 +54,13 @@ First-boot failure triage: (1) LK rejects/ignores the DTB (selection is by root 
 
 ## Build
 
+Renamed from NuEcho (2026-12-02). Docker names changed with it: volume `freedonut-linux` (was `nuecho-linux`), image `freedonut-build` (was `nuecho-build`), mount `/freedonut`. The old volume was not migrated (colima was hung): the first build re-fetches the pinned sources into the new volume (~15 min), or copy it first with `docker volume create freedonut-linux && docker run --rm -v nuecho-linux:/a -v freedonut-linux:/b ubuntu cp -a /a/. /b/`. Then remove the old volume and image. Early installs carry the ext4 label `nuecho_b`; fstab now mounts by PARTLABEL, so both work.
+
 On macOS (or any docker host): `tools/build-kernel.sh` builds everything in an arm64 Ubuntu container (colima: `colima start --arch aarch64 --vm-type vz --mount-type virtiofs --cpu 8 --memory 8`) and writes `out/boot-donut.img`. Manual steps on a Linux host:
 
 ```sh
 cd linux-7.3.7
-ln -s /path/to/nuecho donut
+ln -s /path/to/freedonut donut
 cp donut/kernel/dts/mt8516-amazon-donut.dts arch/arm64/boot/dts/mediatek/
 echo 'dtb-$(CONFIG_ARCH_MEDIATEK) += mt8516-amazon-donut.dtb' >> arch/arm64/boot/dts/mediatek/Makefile
 cp /path/to/busybox-static-aarch64 donut/initramfs/busybox

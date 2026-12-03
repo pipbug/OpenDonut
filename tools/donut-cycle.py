@@ -7,7 +7,7 @@
   tools/donut-cycle.py fireos              # -> fastboot, flash stock boot_a, wait for adb
   tools/donut-cycle.py log [seconds]       # capture UART (answers the login shell's size query)
 
-fireos needs NUECHO_STOCK_BOOT=/path/to/stock/boot_a.img (the unit's own backup;
+fireos needs FREEDONUT_STOCK_BOOT=/path/to/stock/boot_a.img (the unit's own backup;
 never committed). Fire OS boots unprovisioned with root adb (boot-root zip); do
 NOT set it up on Wi-Fi: a regular OTA may rewrite LK/preloader and kill the unlock.
 
@@ -190,9 +190,9 @@ def flash(img):
 
 def fireos():
     import os
-    img = os.environ.get("NUECHO_STOCK_BOOT")
+    img = os.environ.get("FREEDONUT_STOCK_BOOT")
     if not img or not os.path.isfile(img):
-        sys.exit("set NUECHO_STOCK_BOOT to the stock boot_a.img from this unit's backup")
+        sys.exit("set FREEDONUT_STOCK_BOOT to the stock boot_a.img from this unit's backup")
     to_fastboot()
     subprocess.run(["fastboot", "flash", "boot_a", img], check=True)
     subprocess.run(["fastboot", "reboot"], check=True)

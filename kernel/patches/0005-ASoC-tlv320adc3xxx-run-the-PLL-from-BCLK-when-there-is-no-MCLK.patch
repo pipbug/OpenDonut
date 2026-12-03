@@ -1,4 +1,4 @@
-From: NuEcho <noreply@example.invalid>
+From: FreeDonut <noreply@example.invalid>
 Subject: [PATCH] ASoC: tlv320adc3xxx: run the PLL from BCLK when there is no MCLK
 
 The ADC3xxx PLL can take BCLK as its reference (PLL_CLKIN = BCLK), but

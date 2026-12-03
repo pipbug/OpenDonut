@@ -1,4 +1,4 @@
-From: NuEcho <noreply@example.invalid>
+From: FreeDonut <noreply@example.invalid>
 Subject: [PATCH] mt7668-wifi-mod: build against Linux 7.3
 
 MediaTek's MT7668 SDIO Wi-Fi driver (coral mt7668-wifi-mod, last kernel
@@ -93,7 +93,7 @@ index a708472..74dd7b9 100644
  			   prGlueInfo->rBowInfo.prDevHandler->dev_addr, ETH_ALEN);
  
 diff --git a/os/linux/gl_cfg80211.c b/os/linux/gl_cfg80211.c
-index 71f56ce..b2f6a8f 100644
+index 71f56ce..d2c0038 100644
 --- a/os/linux/gl_cfg80211.c
 +++ b/os/linux/gl_cfg80211.c
 @@ -870,7 +870,9 @@ int mtk_cfg80211_scan(struct wiphy *wiphy, struct cfg80211_scan_request *request
@@ -112,7 +112,7 @@ index 71f56ce..b2f6a8f 100644
  #endif
  
 -		*cookie = prGlueInfo->u8Cookie++;
-+		/* NuEcho: cfg80211 (6.x+) allocates *cookie */
++		/* FreeDonut: cfg80211 (6.x+) allocates *cookie */
  
  		prMsgChnlReq = cnmMemAlloc(prGlueInfo->prAdapter, RAM_TYPE_MSG, sizeof(MSG_REMAIN_ON_CHANNEL_T));
  
@@ -121,7 +121,7 @@ index 71f56ce..b2f6a8f 100644
  		ASSERT(prGlueInfo);
  
 -		*cookie = prGlueInfo->u8Cookie++;
-+		/* NuEcho: cfg80211 (6.x+) allocates *cookie */
++		/* FreeDonut: cfg80211 (6.x+) allocates *cookie */
  
  		/* Channel & Channel Type & Wait time are ignored. */
  		prMsgTxReq = cnmMemAlloc(prGlueInfo->prAdapter, RAM_TYPE_MSG, sizeof(MSG_MGMT_TX_REQUEST_T));
@@ -130,7 +130,7 @@ index 71f56ce..b2f6a8f 100644
  		ASSERT(prGlueInfo);
  
 -		*cookie = prGlueInfo->u8Cookie++;
-+		/* NuEcho: cfg80211 (6.x+) allocates *cookie */
++		/* FreeDonut: cfg80211 (6.x+) allocates *cookie */
  
  		/* Channel & Channel Type & Wait time are ignored. */
  		prMsgTxReq = cnmMemAlloc(prGlueInfo->prAdapter, RAM_TYPE_MSG, sizeof(MSG_MGMT_TX_REQUEST_T));
@@ -251,7 +251,7 @@ index 71f56ce..b2f6a8f 100644
  		/* rCmdUpdate.rVHtCap */
  	}
 diff --git a/os/linux/gl_init.c b/os/linux/gl_init.c
-index eb6cb59..321f199 100644
+index eb6cb59..8d307d0 100644
 --- a/os/linux/gl_init.c
 +++ b/os/linux/gl_init.c
 @@ -114,7 +114,7 @@ typedef struct _WLANDEV_INFO_T {
@@ -269,7 +269,7 @@ index eb6cb59..321f199 100644
  
 +#if KERNEL_VERSION(6, 0, 0) <= CFG80211_VERSION_CODE
 +/*
-+ * NuEcho: cfg80211 ops moved to wireless_dev, gained link_id (MLO) and since
++ * FreeDonut: cfg80211 ops moved to wireless_dev, gained link_id (MLO) and since
 + * 6.x receive the cookie from cfg80211. Thin wrappers keep the vendor
 + * functions as they are; this is a single-link STA, so link_id is ignored.
 + */
@@ -483,7 +483,7 @@ index eb6cb59..321f199 100644
  	}
  
 diff --git a/os/linux/gl_kal.c b/os/linux/gl_kal.c
-index 8806226..c5a39f2 100644
+index 8806226..f1080d3 100644
 --- a/os/linux/gl_kal.c
 +++ b/os/linux/gl_kal.c
 @@ -599,7 +599,7 @@ VOID kalUpdateMACAddress(IN P_GLUE_INFO_T prGlueInfo, IN PUINT_8 pucMacAddr)
@@ -609,7 +609,7 @@ index 8806226..c5a39f2 100644
  {
 -	if (unlikely(tracing_mark_write_addr == 0))
 -		kallsyms_on_each_symbol(__mt_find_tracing_mark_write_symbol_fn, NULL);
-+	/* NuEcho: kallsyms_on_each_symbol() is not available to modules; MET tags stay off */
++	/* FreeDonut: kallsyms_on_each_symbol() is not available to modules; MET tags stay off */
  }
  
  VOID kalMetTagPacket(IN P_GLUE_INFO_T prGlueInfo, IN P_NATIVE_PACKET prPacket, IN ENUM_TX_PROFILING_TAG_T eTag)
@@ -655,7 +655,7 @@ index 8806226..c5a39f2 100644
  #else
  	ts = ktime_to_timespec(ktime_get());
 diff --git a/os/linux/gl_p2p.c b/os/linux/gl_p2p.c
-index 674f4d9..d45100f 100644
+index 674f4d9..2bd331e 100644
 --- a/os/linux/gl_p2p.c
 +++ b/os/linux/gl_p2p.c
 @@ -125,6 +125,118 @@ struct wireless_dev *gprP2pRoleWdev[KAL_P2P_NUM];
@@ -663,7 +663,7 @@ index 674f4d9..d45100f 100644
  
  #if CFG_ENABLE_WIFI_DIRECT_CFG_80211
 +#if KERNEL_VERSION(6, 0, 0) <= CFG80211_VERSION_CODE
-+/* NuEcho: 7.x cfg80211 op signatures (see gl_init.c); single link, link_id ignored */
++/* FreeDonut: 7.x cfg80211 op signatures (see gl_init.c); single link, link_id ignored */
 +static int p2p_add_key_wdev(struct wiphy *wiphy, struct wireless_dev *wdev, int link_id,
 +	u8 key_index, bool pairwise, const u8 *mac_addr, struct key_params *params)
 +{
@@ -857,7 +857,7 @@ index 674f4d9..d45100f 100644
  			prGlueInfo->prP2PInfo[i]->prDevHandler->dev_addr,
  			   ETH_ALEN);
 diff --git a/os/linux/gl_p2p_cfg80211.c b/os/linux/gl_p2p_cfg80211.c
-index 1277f75..9a8a082 100644
+index 1277f75..0340347 100644
 --- a/os/linux/gl_p2p_cfg80211.c
 +++ b/os/linux/gl_p2p_cfg80211.c
 @@ -440,7 +440,7 @@ struct wireless_dev *mtk_p2p_cfg80211_add_iface(struct wiphy *wiphy,
@@ -874,7 +874,7 @@ index 1277f75..9a8a082 100644
  		prGlueP2pDevInfo = prGlueInfo->prP2PDevInfo;
  
 -		*cookie = prGlueP2pDevInfo->u8Cookie++;
-+		/* NuEcho: cfg80211 (6.x+) allocates *cookie */
++		/* FreeDonut: cfg80211 (6.x+) allocates *cookie */
  
  		prMsgChnlReq = cnmMemAlloc(prGlueInfo->prAdapter, RAM_TYPE_MSG, sizeof(MSG_P2P_CHNL_REQUEST_T));
  
@@ -883,7 +883,7 @@ index 1277f75..9a8a082 100644
  		}
  		/* The owner of this function please check following line*/
 -		*cookie = prGlueInfo->u8Cookie++;
-+		/* NuEcho: cfg80211 (6.x+) allocates *cookie */
++		/* FreeDonut: cfg80211 (6.x+) allocates *cookie */
  
  		/* Channel & Channel Type & Wait time are ignored. */
  		prMsgTxReq = cnmMemAlloc(prGlueInfo->prAdapter, RAM_TYPE_MSG, sizeof(MSG_P2P_MGMT_TX_REQUEST_T));
@@ -892,7 +892,7 @@ index 1277f75..9a8a082 100644
  		}
  
 -		*cookie = prGlueP2pDevInfo->u8Cookie++;
-+		/* NuEcho: cfg80211 (6.x+) allocates *cookie */
++		/* FreeDonut: cfg80211 (6.x+) allocates *cookie */
  
  		/* Channel & Channel Type & Wait time are ignored. */
  		prMsgTxReq = cnmMemAlloc(prGlueInfo->prAdapter, RAM_TYPE_MSG, sizeof(MSG_P2P_MGMT_TX_REQUEST_T));
@@ -1165,7 +1165,7 @@ index 0457cc5..d4f65fc 100644
  		return -EFAULT;
  	}
 diff --git a/os/linux/include/gl_kal.h b/os/linux/include/gl_kal.h
-index 050237b..0dab5d3 100644
+index 050237b..0ba6901 100644
 --- a/os/linux/include/gl_kal.h
 +++ b/os/linux/include/gl_kal.h
 @@ -71,6 +71,24 @@
@@ -1176,7 +1176,7 @@ index 050237b..0dab5d3 100644
 +#include <linux/sched/clock.h>	/* local_clock() */
 +
 +/*
-+ * NuEcho: strncpy() was removed from the kernel (7.x). Same semantics as the
++ * FreeDonut: strncpy() was removed from the kernel (7.x). Same semantics as the
 + * old one (copy at most n, zero-pad, no forced NUL) so vendor callers behave
 + * exactly as before.
 + */
@@ -1219,7 +1219,7 @@ index 7e446a8..88ee1ed 100644
  		struct net_device *nd, select_queue_fallback_t fallback);
  #elif KERNEL_VERSION(3, 14, 0) <= LINUX_VERSION_CODE
 diff --git a/os/linux/platform.c b/os/linux/platform.c
-index 57bc832..cc5de97 100644
+index 57bc832..79311f2 100644
 --- a/os/linux/platform.c
 +++ b/os/linux/platform.c
 @@ -317,43 +317,19 @@ static int nvram_read(char *filename, char *buf, ssize_t len, int offset)
@@ -1231,7 +1231,7 @@ index 57bc832..cc5de97 100644
 -	set_fs(KERNEL_DS);
 +	loff_t pos = offset;
  
-+	/* NuEcho: no set_fs() since 5.18; f_op->read is NULL on read_iter filesystems */
++	/* FreeDonut: no set_fs() since 5.18; f_op->read is NULL on read_iter filesystems */
  	fd = filp_open(filename, O_RDONLY, 0644);
  
  	if (IS_ERR(fd)) {
@@ -1278,7 +1278,7 @@ index 57bc832..cc5de97 100644
 -	set_fs(KERNEL_DS);
 +	loff_t pos = offset;
  
-+	/* NuEcho: no set_fs() since 5.18; f_op->write is NULL on read_iter filesystems */
++	/* FreeDonut: no set_fs() since 5.18; f_op->write is NULL on read_iter filesystems */
  	fd = filp_open(filename, O_WRONLY | O_CREAT, 0644);
  
  	if (IS_ERR(fd)) {

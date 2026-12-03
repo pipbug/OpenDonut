@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the NuEcho Debian 13 (trixie, arm64) rootfs for system_b.
+# Build the FreeDonut Debian 13 (trixie, arm64) rootfs for system_b.
 #
 # On the Mac (or any docker host), after tools/build-kernel.sh:
 #   tools/build-rootfs.sh            -> out/rootfs-system_b.simg (sparse ext4, 1 GiB)
@@ -22,22 +22,22 @@ SUITE=trixie
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 
 if [[ "${1:-}" != "--inside" ]]; then
-    docker image inspect nuecho-build >/dev/null 2>&1 || docker build -t nuecho-build "$REPO/tools"
+    docker image inspect freedonut-build >/dev/null 2>&1 || docker build -t freedonut-build "$REPO/tools"
     exec docker run --rm -t --privileged \
-        -v nuecho-linux:/build \
-        -v "$REPO":/nuecho \
-        nuecho-build /nuecho/tools/build-rootfs.sh --inside
+        -v freedonut-linux:/build \
+        -v "$REPO":/freedonut \
+        freedonut-build /freedonut/tools/build-rootfs.sh --inside
 fi
 
 SRC=/build/linux-$KVER
-OUT=/nuecho/out
+OUT=/freedonut/out
 ROOT=/build/rootfs-$SUITE
 IMG=/build/rootfs-system_b.img
 SIZE=1073741824                     # system_b is exactly 1 GiB
 
-for f in "$OUT/wlan_mt6632_sdio.ko" /nuecho/initramfs/adbd \
-         /nuecho/initramfs/firmware/WIFI_RAM_CODE_MT7668.bin \
-         /nuecho/initramfs/firmware/mediatek/mt7668pr2h.bin; do
+for f in "$OUT/wlan_mt6632_sdio.ko" /freedonut/initramfs/adbd \
+         /freedonut/initramfs/firmware/WIFI_RAM_CODE_MT7668.bin \
+         /freedonut/initramfs/firmware/mediatek/mt7668pr2h.bin; do
     [[ -f $f ]] || { echo "missing $f (run tools/build-kernel.sh / tools/extract-wifi-fw.sh)"; exit 1; }
 done
 
@@ -55,9 +55,9 @@ mmdebstrap --mode=root --variant=minbase --aptopt='APT::Install-Recommends "fals
     "$SUITE" "$ROOT" http://deb.debian.org/debian
 
 # --- device config (no secrets in the repo) ---
-cp -a /nuecho/rootfs/overlay/. "$ROOT"/
-install -m 0755 /nuecho/initramfs/usb-gadget "$ROOT/usr/local/sbin/usb-gadget"
-install -m 0755 /nuecho/initramfs/adbd "$ROOT/usr/local/sbin/adbd"
+cp -a /freedonut/rootfs/overlay/. "$ROOT"/
+install -m 0755 /freedonut/initramfs/usb-gadget "$ROOT/usr/local/sbin/usb-gadget"
+install -m 0755 /freedonut/initramfs/adbd "$ROOT/usr/local/sbin/adbd"
 chmod 0600 "$ROOT/etc/wpa_supplicant/wpa_supplicant-wlan0.conf"
 
 # --- kernel modules + Wi-Fi module ---
@@ -67,10 +67,10 @@ depmod -b "$ROOT/usr" "$KVER"
 
 # --- firmware ---
 install -d "$ROOT/usr/lib/firmware/mediatek"
-for f in /nuecho/initramfs/firmware/*; do
+for f in /freedonut/initramfs/firmware/*; do
     [[ -f $f ]] && install -m 0644 "$f" "$ROOT/usr/lib/firmware/"
 done
-install -m 0644 /nuecho/initramfs/firmware/mediatek/mt7668pr2h.bin "$ROOT/usr/lib/firmware/mediatek/"
+install -m 0644 /freedonut/initramfs/firmware/mediatek/mt7668pr2h.bin "$ROOT/usr/lib/firmware/mediatek/"
 
 # --- services ---
 chroot "$ROOT" systemctl enable systemd-networkd systemd-resolved systemd-timesyncd \
@@ -87,6 +87,6 @@ rm -rf "$ROOT"/var/cache/apt/archives/*.deb "$ROOT"/var/lib/apt/lists/*
 # --- image: ext4 sized to the partition, then sparse for fastboot ---
 rm -f "$IMG"
 truncate -s "$SIZE" "$IMG"
-mke2fs -q -t ext4 -L nuecho_b -m 1 -d "$ROOT" "$IMG"
+mke2fs -q -t ext4 -L freedonut_b -m 1 -d "$ROOT" "$IMG"
 img2simg "$IMG" "$OUT/rootfs-system_b.simg"
 echo "rootfs: $(du -sh "$ROOT" | cut -f1) used; $(ls -l "$OUT/rootfs-system_b.simg" | awk '{print $5}') bytes sparse"

@@ -1,5 +1,5 @@
 # Build environment for the donut mainline kernel (arm64 host -> native gcc, no cross toolchain).
-#   docker build -t nuecho-build tools/
+#   docker build -t freedonut-build tools/
 #   tools/build-kernel.sh   (wraps docker run; see there)
 FROM ubuntu:24.04
 

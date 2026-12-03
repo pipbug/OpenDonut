@@ -1,4 +1,4 @@
-From: NuEcho <noreply@example.invalid>
+From: FreeDonut <noreply@example.invalid>
 Subject: [PATCH] clk: mediatek: size simple-probe clk_data by highest clock ID
 
 mtk_clk_simple_probe() sized clk_hw_onecell_data by the number of clocks

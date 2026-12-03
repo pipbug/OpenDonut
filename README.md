@@ -1,4 +1,4 @@
-# NuEcho
+# FreeDonut
 
 Mainline Linux on the Amazon Echo Dot 3rd gen (2018, D9N29T, "donut", MediaTek MT8516), aimed at a local Home Assistant voice satellite. No Fire OS, no Amazon kernel.
 

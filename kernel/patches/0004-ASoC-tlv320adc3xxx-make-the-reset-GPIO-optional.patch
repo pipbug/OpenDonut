@@ -1,4 +1,4 @@
-From: NuEcho <noreply@example.invalid>
+From: FreeDonut <noreply@example.invalid>
 Subject: [PATCH] ASoC: tlv320adc3xxx: make the reset GPIO optional
 
 The binding lists reset-gpios as optional, but the driver requests it with

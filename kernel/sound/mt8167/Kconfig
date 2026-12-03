@@ -1,5 +1,5 @@
 config SND_SOC_MT8167
-	tristate "ASoC support for MediaTek MT8167/MT8516 AFE (NuEcho port)"
+	tristate "ASoC support for MediaTek MT8167/MT8516 AFE (FreeDonut port)"
 	depends on ARCH_MEDIATEK || COMPILE_TEST
 	depends on COMMON_CLK
 	select REGMAP_MMIO

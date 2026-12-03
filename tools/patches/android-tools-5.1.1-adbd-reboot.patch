@@ -16,7 +16,7 @@
  
 -void reboot_service(int fd, void *arg)
 +/*
-+ * NuEcho: no Android init here to act on sys.powerctl (the stock code then
++ * FreeDonut: no Android init here to act on sys.powerctl (the stock code then
 + * pause()d forever and wedged adbd). Reboot directly; for "bootloader" and
 + * "recovery" first put the AOSP BCB command into misc (32-byte command field
 + * at offset 0 only), which kaeru/LK honour on the next boot.

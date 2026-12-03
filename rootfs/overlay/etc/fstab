@@ -1,2 +1,3 @@
-# NuEcho rootfs (system_b, ext4 label set by tools/build-rootfs.sh)
-LABEL=nuecho_b	/	ext4	defaults,noatime,errors=remount-ro	0	1
+# FreeDonut rootfs on system_b, by GPT name (the ext4 label changed when
+# the project was renamed: freedonut_b now, nuecho_b on early installs)
+PARTLABEL=system_b	/	ext4	defaults,noatime,errors=remount-ro	0	1
