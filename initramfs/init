@@ -5,9 +5,13 @@ mount -t proc proc /proc
 mount -t sysfs sysfs /sys
 mount -t devtmpfs devtmpfs /dev 2>/dev/null
 mount -t pstore pstore /sys/fs/pstore 2>/dev/null
+mkdir -p /dev/pts && mount -t devpts devpts /dev/pts 2>/dev/null
 
 echo "donut: mainline $(uname -r) up" > /dev/kmsg
 echo "board: $(cat /proc/device-tree/model 2>/dev/null)" > /dev/kmsg
+
+# adb over USB (configfs + FunctionFS); failures go to the kernel log
+/bin/usb-gadget &
 
 # console is ttyS0 if LK's console= args didn't win; fall back to it explicitly
 exec setsid cttyhack sh -l </dev/ttyS0 >/dev/ttyS0 2>&1

@@ -1,0 +1,13 @@
+--- a/external/libselinux/src/procattr.c
++++ b/external/libselinux/src/procattr.c
+@@ -8,7 +8,9 @@
+ #include "selinux_internal.h"
+ #include "policy.h"
+ 
+-#ifndef __BIONIC__
++/* glibc >= 2.30 declares gettid() itself */
++#if !defined(__BIONIC__) && \
++    !(defined(__GLIBC__) && (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 30)))
+ static pid_t gettid(void)
+ {
+ 	return syscall(__NR_gettid);

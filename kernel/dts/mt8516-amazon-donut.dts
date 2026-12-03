@@ -288,6 +288,20 @@
 	status = "okay";
 };
 
+/*
+ * Micro-USB port: usb0 (MUSB) as a peripheral only, for adbd over FunctionFS.
+ * D+ was rewired at the removed ESD diode pad (docs/boot-chain.md); kaeru and
+ * Fire OS enumerate at high speed on it [verified 2026-12-01].
+ */
+&usb0 {
+	dr_mode = "peripheral";
+	status = "okay";
+};
+
+&usb_phy {
+	status = "okay";
+};
+
 &i2c0 {
 	pinctrl-names = "default";
 	pinctrl-0 = <&i2c0_pins>;

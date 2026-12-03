@@ -17,4 +17,5 @@ out/
 *uart-log*.txt
 *uart*.bin
 initramfs/tiny*
+initramfs/adbd
 initramfs/tone-*.wav

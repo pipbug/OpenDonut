@@ -17,3 +17,5 @@ file /bin/tinycap donut/initramfs/tinycap 0755 0 0
 file /bin/tinymix donut/initramfs/tinymix 0755 0 0
 file /bin/tinypcminfo donut/initramfs/tinypcminfo 0755 0 0
 file /usr/share/tone-1k.wav donut/initramfs/tone-1k.wav 0644 0 0
+file /bin/adbd donut/initramfs/adbd 0755 0 0
+file /bin/usb-gadget donut/initramfs/usb-gadget 0755 0 0

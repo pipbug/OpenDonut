@@ -1,0 +1,49 @@
+#!/bin/sh
+# ADB over USB: configfs gadget with one FunctionFS function served by adbd
+# (AOSP 5.1.1 adbd, built by tools/build-kernel.sh). Root shell, no auth:
+# bring-up only. Started in the background by /init; logs to the kernel log.
+#
+# Serial number comes from LK's androidboot.serialno at runtime so per-unit
+# data never lands in the repo; "adb devices" then matches fastboot's.
+
+log() { echo "usb-gadget: $*" > /dev/kmsg; }
+
+G=/sys/kernel/config/usb_gadget/donut
+
+mountpoint -q /sys/kernel/config || mount -t configfs configfs /sys/kernel/config || {
+	log "no configfs"; exit 1; }
+[ -d $G ] && { log "gadget already set up"; exit 0; }
+
+mkdir $G && cd $G || exit 1
+echo 0x18d1 > idVendor		# Google
+echo 0x4ee7 > idProduct		# ADB
+echo 0x0200 > bcdUSB
+echo 0x0100 > bcdDevice
+
+mkdir strings/0x409
+serial=$(sed -n 's/.*androidboot\.serialno=\([^ ]*\).*/\1/p' /proc/cmdline)
+echo "${serial:-donut}" > strings/0x409/serialnumber
+echo "NuEcho" > strings/0x409/manufacturer
+echo "Echo Dot 3 (donut) mainline" > strings/0x409/product
+
+mkdir -p configs/c.1/strings/0x409
+echo "adb" > configs/c.1/strings/0x409/configuration
+echo 500 > configs/c.1/MaxPower
+
+mkdir functions/ffs.adb
+ln -s functions/ffs.adb configs/c.1/
+
+mkdir -p /dev/usb-ffs/adb
+mount -t functionfs adb /dev/usb-ffs/adb || { log "functionfs mount failed"; exit 1; }
+
+# adbd's property_get() reads PROP_<key> from the environment: stay root.
+env 'PROP_ro.secure=0' 'PROP_ro.debuggable=1' HOME=/ /bin/adbd </dev/null >/dev/null 2>&1 &
+
+# Bind once adbd has written its descriptors (ep1/ep2 appear then).
+i=0
+while [ ! -e /dev/usb-ffs/adb/ep1 ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
+[ -e /dev/usb-ffs/adb/ep1 ] || { log "adbd did not open FunctionFS"; exit 1; }
+
+udc=$(ls /sys/class/udc 2>/dev/null | head -n 1)
+[ -n "$udc" ] || { log "no UDC (usb0 not probed?)"; exit 1; }
+echo "$udc" > UDC && log "adb gadget bound to $udc"

@@ -73,6 +73,43 @@ w.writeframes(b''.join(struct.pack('<hh', v, v) for v in
     (int(a * math.sin(2 * math.pi * 1000 * n / 48000)) for n in range(2 * 48000))))
 EOF
 
+# --- adbd (static) for the USB gadget: AOSP 5.1.1 adbd as Debian/Ubuntu ship it ---
+# Ubuntu 18.04's android-tools source (android-tools-adbd binary); hashes from the
+# signed .dsc. Debian's makefile, their patch series, plus tools/patches/android-tools-*.
+AT=5.1.1.r38; AT_DEB=1.1
+AT_ORIG_SHA=fbd859d0457a414dc82244745fa110a5d4cf998a4a8c95f835477a89fca61ccc
+AT_DEB_SHA=ac45a1ed9003bf23a2fddde7b48efdb46fca910c1228f3f3c265de25b9305aa7
+AT_PATCHES=(donut/tools/patches/android-tools-*.patch)
+at_stale=0
+for p in "${AT_PATCHES[@]}"; do [[ $p -nt donut/initramfs/adbd ]] && at_stale=1; done
+if [[ ! -x donut/initramfs/adbd || $at_stale == 1 ]]; then
+    ( cd /build
+      pool=http://archive.ubuntu.com/ubuntu/pool/universe/a/android-tools
+      if [[ ! -d android-tools-$AT ]]; then
+          wget -q "$pool/android-tools_$AT.orig.tar.xz" "$pool/android-tools_$AT-$AT_DEB.debian.tar.xz"
+          printf '%s  %s\n%s  %s\n' "$AT_ORIG_SHA" "android-tools_$AT.orig.tar.xz" \
+              "$AT_DEB_SHA" "android-tools_$AT-$AT_DEB.debian.tar.xz" | sha256sum -c -
+          mkdir android-tools-$AT
+          tar xf "android-tools_$AT.orig.tar.xz" -C android-tools-$AT --strip-components=1
+          tar xf "android-tools_$AT-$AT_DEB.debian.tar.xz" -C android-tools-$AT
+          rm android-tools_$AT*.tar.xz
+          ( cd android-tools-$AT
+            grep -v '^#' debian/patches/series | while read -r p; do
+                [[ -n $p ]] && patch -p1 -s < "debian/patches/$p"; done )
+      fi
+      cd android-tools-$AT
+      for p in "${AT_PATCHES[@]}"; do
+          patch -p1 -R --dry-run -s -f < "/build/linux-$KVER/$p" >/dev/null 2>&1 ||
+              patch -p1 -N -s < "/build/linux-$KVER/$p"
+      done
+      mkdir -p b && cd b
+      # property_get() reads PROP_<key> from the environment (Debian build)
+      make -s -f ../debian/makefiles/adbd.mk SRCDIR="$PWD/.." android_arch=linux-arm CC=gcc \
+          LDFLAGS=-static LIBS="liblog.a libfs_mgr.a libcutils.a libselinux.a libext4_utils.a \
+          -lbsd -lpcre -lresolv -lcrypto -lcap -ldl -lpthread" 2>/dev/null
+      strip -o /nuecho/initramfs/adbd adbd )
+fi
+
 # --- out-of-tree sources: MT8167/MT8516 AFE (kernel/sound/mt8167) ---
 mkdir -p sound/soc/mediatek/mt8167
 rsync -a --delete donut/kernel/sound/mt8167/ sound/soc/mediatek/mt8167/
