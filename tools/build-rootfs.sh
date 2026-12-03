@@ -35,10 +35,10 @@ ROOT=/build/rootfs-$SUITE
 IMG=/build/rootfs-system_b.img
 SIZE=1073741824                     # system_b is exactly 1 GiB
 
-for f in "$OUT/wlan_mt6632_sdio.ko" /freedonut/initramfs/adbd \
+for f in "$OUT/wlan_mt6632_sdio.ko" "$OUT/libmpv-bundle.tar.gz" /freedonut/initramfs/adbd \
          /freedonut/initramfs/firmware/WIFI_RAM_CODE_MT7668.bin \
          /freedonut/initramfs/firmware/mediatek/mt7668pr2h.bin; do
-    [[ -f $f ]] || { echo "missing $f (run tools/build-kernel.sh / tools/extract-wifi-fw.sh)"; exit 1; }
+    [[ -f $f ]] || { echo "missing $f (run tools/build-kernel.sh / tools/extract-wifi-fw.sh / tools/build-libmpv.sh)"; exit 1; }
 done
 
 PKGS=(
@@ -46,6 +46,11 @@ PKGS=(
     iproute2 iputils-ping iw wpasupplicant
     bluez alsa-utils
     procps less vim-tiny ca-certificates openssh-server sudo e2fsprogs
+    # voice satellite: PipeWire (audio server for LVA), runtime of the audio-only
+    # libmpv bundle (tools/build-libmpv.sh), Python venv + git for the first-boot
+    # LVA install on /data (donut-lva-setup)
+    pipewire pipewire-bin wireplumber pipewire-pulse pipewire-alsa pulseaudio-utils
+    libwebrtc-audio-processing-1-3 libass9 libplacebo349 python3-venv git
 )
 
 rm -rf "$ROOT"
@@ -73,10 +78,20 @@ for f in /freedonut/initramfs/firmware/*; do
 done
 install -m 0644 /freedonut/initramfs/firmware/mediatek/mt7668pr2h.bin "$ROOT/usr/lib/firmware/mediatek/"
 
+# --- voice satellite: lva user (fixed ids, so files on /data keep their owner
+#     across reflashes), lingering for its PipeWire session, libmpv bundle ---
+chroot "$ROOT" groupadd --system --gid 988 lva
+chroot "$ROOT" useradd --system --uid 988 --gid 988 --no-create-home \
+    --home-dir /data/freedonut/lva --shell /usr/sbin/nologin --groups audio,pipewire lva
+install -d "$ROOT/var/lib/systemd/linger"
+: > "$ROOT/var/lib/systemd/linger/lva"
+install -D -m 0644 "$OUT/libmpv-bundle.tar.gz" "$ROOT/usr/local/share/freedonut/libmpv-bundle.tar.gz"
+
 # --- services ---
 chroot "$ROOT" systemctl enable systemd-networkd systemd-resolved systemd-timesyncd \
     usb-gadget.service adbd.service wpa_supplicant@wlan0.service serial-getty@ttyS0.service \
-    donut-wifi-mac.service donut-bt-addr.service donut-persist.service
+    donut-wifi-mac.service donut-bt-addr.service donut-persist.service \
+    donut-lva-setup.service linux-voice-assistant.service donut-buttons.service
 chroot "$ROOT" systemctl disable wpa_supplicant.service 2>/dev/null || true
 ln -sf /run/systemd/resolve/stub-resolv.conf "$ROOT/etc/resolv.conf"
 # per-device identity is generated on first boot, not baked into the image

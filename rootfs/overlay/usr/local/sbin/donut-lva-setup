@@ -1,0 +1,46 @@
+#!/bin/sh
+# First-boot setup of the voice satellite payload on userdata, so a rootfs
+# reflash (tools/build-rootfs.sh) brings it back by itself:
+#   - audio-only libmpv bundle (shipped in the image) -> $FD/mpv
+#   - Linux Voice Assistant v2.0.0 (pinned commit), editable venv -> $FD/lva
+# Does nothing when both are present. FD can be pointed elsewhere for a test
+# install (FD=/data/freedonut-test donut-lva-setup); the default is the real one.
+set -eu
+FD=${FD:-/data/freedonut}
+LVA_REPO=https://github.com/OHF-Voice/linux-voice-assistant.git
+LVA_TAG=v2.0.0
+LVA_COMMIT=989c61ff5f80ee4edd7c017c29708a521d4e8e9c
+BUNDLE=/usr/local/share/freedonut/libmpv-bundle.tar.gz
+
+mountpoint -q /data || { echo "/data not mounted; nothing to set up"; exit 0; }
+
+# --- libmpv (bundle paths are absolute under /data/freedonut/mpv) ---
+if [ ! -e "$FD/mpv/lib/aarch64-linux-gnu/libmpv.so.2" ]; then
+	mkdir -p "$FD"
+	if [ "$FD" = /data/freedonut ]; then
+		tar xzf "$BUNDLE" -C /
+	else
+		tar xzf "$BUNDLE" -C "$FD/.." --transform "s|^\./data/freedonut|./$(basename "$FD")|"
+	fi
+	ldconfig
+	echo "libmpv bundle installed"
+fi
+
+# --- LVA, as the lva user, in its home ---
+H=$FD/lva
+mkdir -p "$H"
+chown lva:lva "$H"
+if [ ! -x "$H/linux-voice-assistant/.venv/bin/linux-voice-assistant" ]; then
+	rm -rf "$H/linux-voice-assistant"
+	sudo -u lva git -C "$H" clone -q --depth 1 --branch "$LVA_TAG" "$LVA_REPO"
+	got=$(sudo -u lva git -C "$H/linux-voice-assistant" rev-parse HEAD)
+	[ "$got" = "$LVA_COMMIT" ] || { echo "LVA $LVA_TAG is $got, expected $LVA_COMMIT"; exit 1; }
+	cd "$H/linux-voice-assistant"
+	sudo -u lva python3 -m venv .venv --symlinks
+	sudo -u lva .venv/bin/pip install -q --upgrade pip setuptools wheel
+	# editable: LVA finds wakewords/ and sounds/ next to its package only then
+	sudo -u lva .venv/bin/pip install -q \
+		--only-binary=numpy,aioesphomeapi,pymicro-wakeword,pyopen-wakeword,webrtc-noise-gain,netifaces2 \
+		-e .
+	echo "LVA $LVA_TAG installed in $H"
+fi

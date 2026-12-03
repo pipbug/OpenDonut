@@ -6,7 +6,7 @@
 # our state stays under freedonut/.
 set -e
 P=/data/freedonut
-PATHS="/etc/wpa_supplicant /var/lib/bluetooth /etc/ssh /root /var/log/journal"
+PATHS="/etc/wpa_supplicant /var/lib/bluetooth /etc/ssh /root /var/log/journal /var/lib/alsa"
 # moved, not just kept: after seeding /data the rootfs copy is emptied to free
 # the (1 GiB) rootfs; regenerable apt data only (apt-get update rebuilds it)
 MOVE="/var/lib/apt/lists /var/cache/apt"
