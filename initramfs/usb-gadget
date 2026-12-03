@@ -1,10 +1,15 @@
 #!/bin/sh
-# ADB over USB: configfs gadget with one FunctionFS function served by adbd
-# (AOSP 5.1.1 adbd, built by tools/build-kernel.sh). Root shell, no auth:
-# bring-up only. Started in the background by /init; logs to the kernel log.
+# USB network gadget (CDC-ECM) with adbd listening on TCP:
+#   adb connect 192.168.7.2:5555
+# The Mac gets 192.168.7.1 from udhcpd (no router/DNS offered). adbd is AOSP
+# 5.1.1 (built by tools/build-kernel.sh); root shell, no auth: bring-up only.
 #
-# Serial number comes from LK's androidboot.serialno at runtime so per-unit
-# data never lands in the repo; "adb devices" then matches fastboot's.
+# Why not adb over FunctionFS: on this MUSB, adbd's one-read-at-a-time bulk
+# OUT occasionally never completes (1 push in ~10-20 wedged it for good, with
+# DMA or PIO), while f_ecm with its queued requests moved 120k packets with
+# 0 errors and 60/60 random pushes passed over TCP [verified 2026-12-02].
+#
+# Started in the background by /init; logs to the kernel log.
 
 log() { echo "usb-gadget: $*" > /dev/kmsg; }
 
@@ -15,11 +20,12 @@ mountpoint -q /sys/kernel/config || mount -t configfs configfs /sys/kernel/confi
 [ -d $G ] && { log "gadget already set up"; exit 0; }
 
 mkdir $G && cd $G || exit 1
-echo 0x18d1 > idVendor		# Google
-echo 0x4ee7 > idProduct		# ADB
+echo 0x1d6b > idVendor		# Linux Foundation
+echo 0x0104 > idProduct		# Multifunction Composite Gadget
 echo 0x0200 > bcdUSB
 echo 0x0100 > bcdDevice
 
+# serial from LK's androidboot.serialno at runtime: per-unit data stays out of the repo
 mkdir strings/0x409
 serial=$(sed -n 's/.*androidboot\.serialno=\([^ ]*\).*/\1/p' /proc/cmdline)
 echo "${serial:-donut}" > strings/0x409/serialnumber
@@ -27,23 +33,34 @@ echo "NuEcho" > strings/0x409/manufacturer
 echo "Echo Dot 3 (donut) mainline" > strings/0x409/product
 
 mkdir -p configs/c.1/strings/0x409
-echo "adb" > configs/c.1/strings/0x409/configuration
+echo "ecm" > configs/c.1/strings/0x409/configuration
 echo 500 > configs/c.1/MaxPower
 
-mkdir functions/ffs.adb
-ln -s functions/ffs.adb configs/c.1/
-
-mkdir -p /dev/usb-ffs/adb
-mount -t functionfs adb /dev/usb-ffs/adb || { log "functionfs mount failed"; exit 1; }
-
-# adbd's property_get() reads PROP_<key> from the environment: stay root.
-env 'PROP_ro.secure=0' 'PROP_ro.debuggable=1' HOME=/ /bin/adbd </dev/null >/dev/null 2>&1 &
-
-# Bind once adbd has written its descriptors (ep1/ep2 appear then).
-i=0
-while [ ! -e /dev/usb-ffs/adb/ep1 ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
-[ -e /dev/usb-ffs/adb/ep1 ] || { log "adbd did not open FunctionFS"; exit 1; }
+# fixed locally administered MACs (not per-unit data)
+mkdir functions/ecm.usb0
+echo 02:4e:45:63:68:01 > functions/ecm.usb0/dev_addr	# donut side
+echo 02:4e:45:63:68:02 > functions/ecm.usb0/host_addr	# Mac side
+ln -s functions/ecm.usb0 configs/c.1/
 
 udc=$(ls /sys/class/udc 2>/dev/null | head -n 1)
 [ -n "$udc" ] || { log "no UDC (usb0 not probed?)"; exit 1; }
-echo "$udc" > UDC && log "adb gadget bound to $udc"
+echo "$udc" > UDC || { log "bind to $udc failed"; exit 1; }
+
+ifname=$(cat functions/ecm.usb0/ifname)
+ip addr add 192.168.7.2/24 dev "$ifname" && ip link set "$ifname" up || {
+	log "$ifname not up"; exit 1; }
+cat > /tmp/udhcpd.conf <<EOF
+start 192.168.7.1
+end 192.168.7.1
+max_leases 1
+interface $ifname
+lease_file /tmp/udhcpd.leases
+option subnet 255.255.255.0
+EOF
+touch /tmp/udhcpd.leases
+udhcpd /tmp/udhcpd.conf
+
+# adbd's property_get() reads PROP_<key> from the environment: root, TCP only
+env 'PROP_ro.secure=0' 'PROP_ro.debuggable=1' 'PROP_service.adb.tcp.port=5555' HOME=/ \
+	/bin/adbd </dev/null >/dev/null 2>&1 &
+log "ecm $ifname 192.168.7.2 on $udc, adbd tcp :5555"

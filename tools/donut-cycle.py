@@ -52,7 +52,15 @@ def fastboot_devices():
     return r.stdout.strip()
 
 
+ADB_TCP = "192.168.7.2:5555"  # mainline: adbd over the USB ECM link (initramfs/usb-gadget)
+
+
 def adb_state():
+    # mainline adbd is TCP-only over USB networking; harmless when it is not there
+    try:
+        subprocess.run(["adb", "connect", ADB_TCP], capture_output=True, timeout=4)
+    except subprocess.TimeoutExpired:
+        pass
     r = subprocess.run(["adb", "get-state"], capture_output=True, text=True)
     return r.stdout.strip()  # "device" (Fire OS), "recovery" (TWRP) or ""
 

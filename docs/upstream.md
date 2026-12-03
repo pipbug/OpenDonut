@@ -37,6 +37,12 @@ Status: **ready** = small, self-contained, verified on hardware; **needs work**
 | mt8516-amazon-donut.dts | Board DT: UART, eMMC, SDIO (MT7668), keys, LED ring, TSL2572, TAS2770, SCPSYS MM domain | needs work: dt-bindings for `amzn,donut*` compatibles (vendor prefix `amzn` exists), drop bring-up comments, `make dtbs_check` clean; audio nodes wait for the AFE |
 | mt8516.dtsi power domains | SCPSYS controller (mt8167 compatible, same die) for the MM domain | idea: decide mt8516 vs mt8167 compatible upstream; needs SMI_MM clock in the mt8516 clock driver |
 
+## USB (drivers/usb/musb, list: linux-usb)
+
+| Item | What | Status |
+|---|---|---|
+| MUSB gadget + FunctionFS bulk OUT stall | mt8516 MUSB peripheral: with adbd (one FunctionFS read outstanding at a time, no read queued between messages) a bulk OUT transfer the host completed is occasionally never delivered; adbd waits in ffs_epfile_io forever. Same with CONFIG_MUSB_PIO_ONLY and with no ZLPs in play. f_ecm (requests always queued) moved 120k packets with 0 errors. Suspect: packet arriving while no request is queued (musb_g_rx / rxstate). | idea: reproduce with a minimal FunctionFS reader, trace musb_g_rx, check RXCSR at the stall (do not read regs via debugfs while clock-gated: it hung the SoC) |
+
 ## Out-of-tree tooling (not kernel)
 
 - tinyalsa 2.0.0: `pcm_state()` calls `pcm_sync_ptr(pcm, 0)`. Where the kernel refuses the status/control mmap (arm/arm64), tinyalsa falls back to the SYNC_PTR ioctl, and flags 0 make the kernel take tinyalsa's stale cached `appl_ptr`. `pcm_generic_transfer()` calls `pcm_state()` before every read/write, so RW playback xruns at once and RW capture rewinds and re-reads old ring data faster than real time. Fix in tools/patches/tinyalsa-2.0.0-pcm-state-no-appl-push.patch (sync with `SNDRV_PCM_SYNC_PTR_APPL | SNDRV_PCM_SYNC_PTR_AVAIL_MIN`) [verified 2026-12-02]. Check tinyalsa master for an existing fix before reporting (GitHub issue/PR, not a mailing list).
