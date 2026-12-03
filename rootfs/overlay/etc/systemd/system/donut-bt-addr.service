@@ -1,7 +1,8 @@
 [Unit]
 Description=Bluetooth public address from IDME
-After=bluetooth.service
-Wants=bluetooth.service
+# Before bluetoothd: setting the public address re-registers the controller,
+# which races bluetoothd's own mgmt setup if it is already running [verified]
+Before=bluetooth.service
 
 [Service]
 Type=oneshot

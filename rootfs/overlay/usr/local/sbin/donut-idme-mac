@@ -26,9 +26,13 @@ wifi)
 	echo "Wi-Fi MAC from IDME applied" ;;
 bt)
 	mac=$(idme_mac bt_mac_addr) || { echo "no usable IDME bt_mac_addr; controller default kept"; exit 0; }
-	btmgmt --index 0 power off >/dev/null
-	btmgmt --index 0 public-addr "$mac" >/dev/null
-	btmgmt --index 0 power on >/dev/null
+	i=0	# btmtksdio is built in, but give hci0 time to finish setup
+	while [ ! -e /sys/class/bluetooth/hci0 ] && [ $i -lt 50 ]; do sleep 0.2; i=$((i + 1)); done
+	# stdin must be a pipe: with /dev/null (systemd's default) btmgmt's bt_shell
+	# never returns, even with -t; "echo |" gives it a line and then EOF [verified]
+	echo | btmgmt --index 0 power off >/dev/null
+	echo | btmgmt --index 0 public-addr "$mac" >/dev/null	# controller re-registers as hci0
+	echo | btmgmt --index 0 power on >/dev/null
 	echo "BT address from IDME applied" ;;
 *)
 	echo "usage: $0 wifi|bt" >&2; exit 2 ;;
