@@ -18,4 +18,5 @@ exec "$LVA/.venv/bin/linux-voice-assistant" \
 	--audio-input-device "Donut microphones" \
 	--audio-output-device pulse/alsa_output.platform-sound.pro-output-0 \
 	--preferences-file "$HOME_LVA/preferences.json" \
+	--peripheral-volume-step 0.1 \
 	"$@"

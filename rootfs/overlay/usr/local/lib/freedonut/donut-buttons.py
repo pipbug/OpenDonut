@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Echo Dot 3 buttons + LED ring <-> Linux Voice Assistant (peripheral API v2).
 
-- Volume up/down   -> volume_up / volume_down (LVA's shared volume; HA in sync)
+- Volume up/down   -> volume_up / volume_down (LVA's shared volume; HA in sync);
+                      held: silent volume_set steps after 0.35 s every 0.12 s
+                      (gpio-keys has no autorepeat here; LVA's volume_up would
+                      also play its step sound on every repeat)
 - Action, short    -> listening_start (talk without the wake word; stops ringing timers)
 - Action, >= 0.8 s -> listening_stop (stop the reply)
 - Mic mute switch  -> hardware_mute_type/status (read-only: only the button clears
@@ -31,7 +34,9 @@ KEY_VOLUMEDOWN, KEY_VOLUMEUP, KEY_PROPS = 114, 115, 130
 SW_MUTE_DEVICE = 0x0E
 EVENT = struct.Struct("llHHi")  # struct input_event (64-bit timeval)
 LONG_PRESS = 0.8
-REPEAT_MIN = 0.15               # throttle auto-repeat of held volume keys
+REPEAT_DELAY, REPEAT_EVERY = 0.35, 0.12  # software repeat for held volume keys
+STEP = 10                                # %, same as LVA's --peripheral-volume-step 0.1
+DEBUG = os.environ.get("DONUT_BUTTONS_DEBUG") == "1"
 
 
 def eviocgsw(length):
@@ -138,22 +143,38 @@ class Bridge:
             self.ws = None
             await asyncio.sleep(3)  # LVA not up (yet): retry
 
+    async def repeat(self, up):
+        """Held volume key: silent steps from the tracked volume until the release."""
+        await asyncio.sleep(REPEAT_DELAY)
+        while True:
+            self.volume = max(0, min(100, self.volume + (STEP if up else -STEP)))
+            await self.send("command", "volume_set", {"volume": self.volume})
+            await asyncio.sleep(REPEAT_EVERY)
+
     async def input_loop(self, fd):
         loop = asyncio.get_running_loop()
         queue = asyncio.Queue()
-        loop.add_reader(fd, lambda: queue.put_nowait(os.read(fd, EVENT.size * 16)))
-        pressed_at, last_repeat = {}, 0.0
+        loop.add_reader(fd, lambda: queue.put_nowait((time.time(), os.read(fd, EVENT.size * 16))))
+        pressed_at, repeaters = {}, {}
         while True:
-            data = await queue.get()
+            arrived, data = await queue.get()
             for off in range(0, len(data) - EVENT.size + 1, EVENT.size):
-                _, _, typ, code, value = EVENT.unpack_from(data, off)
+                sec, usec, typ, code, value = EVENT.unpack_from(data, off)
                 now = time.monotonic()
+                if DEBUG and typ in (EV_KEY, EV_SW):
+                    print("input type=%d code=%d value=%d kernel=%.3f lag=%.0f ms"
+                          % (typ, code, value, sec + usec / 1e6, (arrived - sec - usec / 1e6) * 1000), flush=True)
                 if typ == EV_SW and code == SW_MUTE_DEVICE:
                     await self.report_mute(bool(value))
                 elif typ == EV_KEY and code in (KEY_VOLUMEUP, KEY_VOLUMEDOWN):
-                    if value == 1 or (value == 2 and now - last_repeat >= REPEAT_MIN):
-                        last_repeat = now
-                        await self.send("command", "volume_up" if code == KEY_VOLUMEUP else "volume_down")
+                    cmd = "volume_up" if code == KEY_VOLUMEUP else "volume_down"
+                    if value == 1:
+                        await self.send("command", cmd)
+                        if code in repeaters:
+                            repeaters.pop(code).cancel()
+                        repeaters[code] = asyncio.create_task(self.repeat(code == KEY_VOLUMEUP))
+                    elif value == 0 and code in repeaters:
+                        repeaters.pop(code).cancel()
                 elif typ == EV_KEY and code == KEY_PROPS:
                     if value == 1:
                         pressed_at[code] = now
