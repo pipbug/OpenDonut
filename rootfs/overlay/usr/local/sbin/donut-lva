@@ -1,0 +1,21 @@
+#!/bin/sh
+# Start Linux Voice Assistant (OHF-Voice, ESPHome protocol) as the lva user.
+# Home Assistant discovers it by mDNS on port 6053 (ESPHome integration).
+# Venv + preferences live on userdata: /data/freedonut/lva.
+set -e
+HOME_LVA=/data/freedonut/lva
+LVA=$HOME_LVA/linux-voice-assistant
+export XDG_RUNTIME_DIR=/run/user/$(id -u)
+export PULSE_SERVER=unix:$XDG_RUNTIME_DIR/pulse/native
+
+# the user's PipeWire session (lingering) must be up first
+i=0
+while [ ! -S "$XDG_RUNTIME_DIR/pulse/native" ] && [ $i -lt 60 ]; do sleep 1; i=$((i + 1)); done
+
+cd "$LVA"
+exec "$LVA/.venv/bin/linux-voice-assistant" \
+	--name "${LVA_NAME:-Echo Dot}" \
+	--audio-input-device "Donut microphones" \
+	--audio-output-device pulse/alsa_output.platform-sound.pro-output-0 \
+	--preferences-file "$HOME_LVA/preferences.json" \
+	"$@"

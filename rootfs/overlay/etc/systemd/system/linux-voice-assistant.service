@@ -1,0 +1,15 @@
+[Unit]
+Description=Linux Voice Assistant (Home Assistant voice satellite)
+After=network-online.target donut-persist.service
+Wants=network-online.target
+RequiresMountsFor=/data
+
+[Service]
+Type=simple
+User=lva
+ExecStart=/usr/local/sbin/donut-lva
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
