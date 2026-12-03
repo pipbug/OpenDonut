@@ -18,7 +18,7 @@ Works on hardware:
 | Storage | rootfs on system_b (1 GiB); state on userdata (ext4 at /data): Wi-Fi networks, BT pairings, ssh host keys, journal, mixer state, the voice satellite |
 | Access | USB networking (CDC-ECM, donut = 192.168.7.2): `adb connect 192.168.7.2:5555` (root, no auth) and ssh |
 | Voice | Linux Voice Assistant v2.0.0 with an audio-only libmpv; volume / action / mic-mute buttons and the 12-segment LED ring bridged to it |
-| Echo cancellation | donut-aec: mic 0 and the speaker loopback read from ALSA in lockstep, WebRTC AEC3, into PipeWire as "Donut microphones (echo cancelled)"; 31-36 dB on the device's own speech, wake word heard over it (details in HANDOFF.md) |
+| Echo cancellation | donut-aec: all 4 mics and the speaker loopback read from ALSA in lockstep; a self-learning spatial canceller (mics 1-3 predict the device's sound on mic 0, distortion included) while it plays, WebRTC AEC3 otherwise; into PipeWire as "Donut microphones (echo cancelled)". Wake word over the device's own playback: 53/78 vs 8/78 on the raw mic, no false triggers (HANDOFF.md 8c/8d) |
 | LEDs | IS31FL3236 ring at 22 kHz PWM (mainline fix, kernel/patches/0007) |
 | CPU | 598 / 747.5 / 1001 MHz (schedutil) at the bootloader's fixed 1.15 V; no Vproc driver yet |
 
@@ -83,7 +83,7 @@ These protect a device that cannot be recovered without the bootrom exploit:
 | kernel/sound/mt8167/ | vendored MT8167 AFE + donut machine driver |
 | initramfs/ | busybox initramfs: switch_root to system_b, rescue shell, USB gadget + adbd |
 | rootfs/overlay/ | Debian config: networking, persistence, MAC setup, PipeWire, voice satellite, buttons/LEDs |
-| aec/ | donut-aec echo canceller (C++, ALSA + WebRTC AEC3) |
+| aec/ | donut-aec echo canceller (C++: ALSA, spatial canceller, WebRTC AEC3 built from source) |
 | tools/build-*.sh | kernel, libmpv, echo canceller, rootfs builds (Docker) |
 | tools/pack-boot.sh | Image + DTB -> LK-compatible boot.img (MTK header, stock offsets) |
 | tools/donut-cycle.py | fastboot entry and hands-free kernel test cycle |
