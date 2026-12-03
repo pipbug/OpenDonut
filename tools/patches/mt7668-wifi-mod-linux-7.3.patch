@@ -1,0 +1,1318 @@
+From: NuEcho <noreply@example.invalid>
+Subject: [PATCH] mt7668-wifi-mod: build against Linux 7.3
+
+MediaTek's MT7668 SDIO Wi-Fi driver (coral mt7668-wifi-mod, last kernel
+target 4.19) ported to 7.3 for the Echo Dot 3rd gen:
+
+- cfg80211 ops: 7.x signatures through thin wrappers (wireless_dev,
+  link_id, radio_idx, cfg80211_ap_update, update_mgmt_frame_registrations);
+  remain_on_channel/mgmt_tx use the cookie cfg80211 passes in
+- cfg80211 data: roam info and station rates/HT/VHT per link, no
+  scan_width, ch_switch_notify/cac_event link_id, new/del_sta on wdev
+- kernel API: timer_delete*, netif_rx, proc_ops, access_ok, timespec64,
+  kernel_read/kernel_write instead of set_fs + vfs/f_op I/O, no
+  MODULE_SUPPORTED_DEVICE, no kallsyms walk (MET tags off), no strncpy
+  (kal_strncpy keeps the old semantics), ndo_select_queue without fallback
+- vendor commands carry .policy = VENDOR_CMD_RAW_DATA (5.3+ refuses
+  to register a wiphy otherwise)
+- netdev MAC set through eth_hw_addr_set() (dev_addr is const since 5.17)
+- bugs: TX-direct timer handlers used container_of() on a pointer member
+  (bogus GLUE_INFO); proc writes now clamp the user copy visibly
+
+diff --git a/common/wlan_lib.c b/common/wlan_lib.c
+index d02a7b3..0567274 100644
+--- a/common/wlan_lib.c
++++ b/common/wlan_lib.c
+@@ -7789,7 +7789,7 @@ WLAN_STATUS wlanCfgParseToFW(PCHAR *args, PCHAR args_size, UCHAR nargs, PCHAR bu
+ 	}
+ 
+ 	cmd_v1.itemStringLength = args_size[ED_STRING_SITE];
+-	strncpy(cmd_v1.itemString, args[ED_STRING_SITE],  cmd_v1.itemStringLength);
++	kal_strncpy(cmd_v1.itemString, args[ED_STRING_SITE],  cmd_v1.itemStringLength);
+ 	DBGLOG(INIT, INFO, "itemString:");
+ 	for (i = 0; i <  cmd_v1.itemStringLength; i++)
+ 		DBGLOG(INIT, INFO, "%c", cmd_v1.itemString[i]);
+@@ -7839,7 +7839,7 @@ WLAN_STATUS wlanCfgParseToFW(PCHAR *args, PCHAR args_size, UCHAR nargs, PCHAR bu
+ 		cmd_v1.itemValueLength = bufferindex;
+ 	} else if (cmd_v1.itemType == ITEM_TYPE_STR) {
+ 		cmd_v1.itemValueLength = args_size[ED_VALUE_SITE];
+-		strncpy(cmd_v1.itemValue, args[ED_VALUE_SITE], cmd_v1.itemValueLength);
++		kal_strncpy(cmd_v1.itemValue, args[ED_VALUE_SITE], cmd_v1.itemValueLength);
+ 	}
+ 
+ 	DBGLOG(INIT, INFO, "Length = %d itemValue:", cmd_v1.itemValueLength);
+diff --git a/common/wlan_oid.c b/common/wlan_oid.c
+index 6fb45f4..c25bf32 100644
+--- a/common/wlan_oid.c
++++ b/common/wlan_oid.c
+@@ -72,7 +72,7 @@
+ #include "mgmt/rsn.h"
+ #include "gl_wext.h"
+ #include "debug.h"
+-#include <stddef.h>
++#include <linux/stddef.h>
+ 
+ /******************************************************************************
+ *                              C O N S T A N T S
+diff --git a/mgmt/p2p_func.c b/mgmt/p2p_func.c
+index 6fde0ea..750c43c 100644
+--- a/mgmt/p2p_func.c
++++ b/mgmt/p2p_func.c
+@@ -1222,7 +1222,7 @@ VOID p2pFuncDfsSwitchCh(IN P_ADAPTER_T prAdapter, IN P_BSS_INFO_T prBssInfo, IN
+ 
+ 	DBGLOG(P2P, INFO, "p2pFuncDfsSwitchCh: Update to OS\n");
+ 	cfg80211_ch_switch_notify(prGlueInfo->prP2PInfo[prP2pRoleFsmInfo->ucRoleIndex]->prDevHandler,
+-					prGlueInfo->prP2PInfo[prP2pRoleFsmInfo->ucRoleIndex]->chandef);
++					prGlueInfo->prP2PInfo[prP2pRoleFsmInfo->ucRoleIndex]->chandef, 0);
+ 	DBGLOG(P2P, INFO, "p2pFuncDfsSwitchCh: Update to OS Done\n");
+ 
+ 	if (prGlueInfo->prP2PInfo[prP2pRoleFsmInfo->ucRoleIndex]->chandef) {
+diff --git a/os/linux/gl_bow.c b/os/linux/gl_bow.c
+index a708472..74dd7b9 100644
+--- a/os/linux/gl_bow.c
++++ b/os/linux/gl_bow.c
+@@ -391,9 +391,9 @@ static long bow_ampc_ioctl(IN struct file *filp, IN unsigned int cmd, IN OUT uns
+ 		return -EFAULT;
+ 	/* permission check */
+ 	if (_IOC_DIR(cmd) & _IOC_READ)
+-		err = !access_ok(VERIFY_WRITE, (void __user *)arg, _IOC_SIZE(cmd));
++		err = !access_ok((void __user *)arg, _IOC_SIZE(cmd));
+ 	else if (_IOC_DIR(cmd) & _IOC_WRITE)
+-		err = !access_ok(VERIFY_READ, (void __user *)arg, _IOC_SIZE(cmd));
++		err = !access_ok((void __user *)arg, _IOC_SIZE(cmd));
+ 	if (err)
+ 		return -EFAULT;
+ 
+@@ -1088,7 +1088,7 @@ BOOLEAN kalInitBowDevice(IN P_GLUE_INFO_T prGlueInfo, IN const char *prDevName)
+ 		/* 1.2 fill hardware address */
+ 		COPY_MAC_ADDR(rMacAddr, prAdapter->rMyMacAddr);
+ 		rMacAddr[0] |= 0x2;	/* change to local administrated address */
+-		kalMemCopy(prGlueInfo->rBowInfo.prDevHandler->dev_addr, rMacAddr, ETH_ALEN);
++		eth_hw_addr_set(prGlueInfo->rBowInfo.prDevHandler, rMacAddr);	/* dev_addr is const (5.17) */
+ 		kalMemCopy(prGlueInfo->rBowInfo.prDevHandler->perm_addr,
+ 			   prGlueInfo->rBowInfo.prDevHandler->dev_addr, ETH_ALEN);
+ 
+diff --git a/os/linux/gl_cfg80211.c b/os/linux/gl_cfg80211.c
+index 71f56ce..b2f6a8f 100644
+--- a/os/linux/gl_cfg80211.c
++++ b/os/linux/gl_cfg80211.c
+@@ -870,7 +870,9 @@ int mtk_cfg80211_scan(struct wiphy *wiphy, struct cfg80211_scan_request *request
+ 			rScanRequest.arChnlInfoList[i].u4CenterFreq1 = request->channels[i]->center_freq;
+ 			rScanRequest.arChnlInfoList[i].u4CenterFreq2 = 0;
+ 			rScanRequest.arChnlInfoList[i].u2PriChnlFreq = request->channels[i]->center_freq;
+-#if KERNEL_VERSION(3, 12, 0) <= CFG80211_VERSION_CODE
++#if KERNEL_VERSION(6, 0, 0) <= CFG80211_VERSION_CODE
++			rScanRequest.arChnlInfoList[i].ucChnlBw = 0;	/* scan_width gone: 20 MHz */
++#elif KERNEL_VERSION(3, 12, 0) <= CFG80211_VERSION_CODE
+ 			rScanRequest.arChnlInfoList[i].ucChnlBw = request->scan_width;
+ #else
+ 			rScanRequest.arChnlInfoList[i].ucChnlBw = 0;
+@@ -1754,7 +1756,7 @@ int mtk_cfg80211_remain_on_channel(struct wiphy *wiphy,
+ 		DBGLOG(INIT, INFO, "--> %s()\n", __func__);
+ #endif
+ 
+-		*cookie = prGlueInfo->u8Cookie++;
++		/* NuEcho: cfg80211 (6.x+) allocates *cookie */
+ 
+ 		prMsgChnlReq = cnmMemAlloc(prGlueInfo->prAdapter, RAM_TYPE_MSG, sizeof(MSG_REMAIN_ON_CHANNEL_T));
+ 
+@@ -1868,7 +1870,7 @@ int mtk_cfg80211_mgmt_tx(struct wiphy *wiphy,
+ 		prGlueInfo = (P_GLUE_INFO_T) wiphy_priv(wiphy);
+ 		ASSERT(prGlueInfo);
+ 
+-		*cookie = prGlueInfo->u8Cookie++;
++		/* NuEcho: cfg80211 (6.x+) allocates *cookie */
+ 
+ 		/* Channel & Channel Type & Wait time are ignored. */
+ 		prMsgTxReq = cnmMemAlloc(prGlueInfo->prAdapter, RAM_TYPE_MSG, sizeof(MSG_MGMT_TX_REQUEST_T));
+@@ -1938,7 +1940,7 @@ int mtk_cfg80211_mgmt_tx(struct wiphy *wiphy,
+ 		prGlueInfo = (P_GLUE_INFO_T) wiphy_priv(wiphy);
+ 		ASSERT(prGlueInfo);
+ 
+-		*cookie = prGlueInfo->u8Cookie++;
++		/* NuEcho: cfg80211 (6.x+) allocates *cookie */
+ 
+ 		/* Channel & Channel Type & Wait time are ignored. */
+ 		prMsgTxReq = cnmMemAlloc(prGlueInfo->prAdapter, RAM_TYPE_MSG, sizeof(MSG_MGMT_TX_REQUEST_T));
+@@ -2726,19 +2728,19 @@ mtk_cfg80211_change_station(struct wiphy *wiphy, struct net_device *ndev, const
+ 
+ 	if (params == NULL)
+ 		return 0;
+-	else if (params->supported_rates == NULL)
++	else if (params->link_sta_params.supported_rates == NULL)
+ 		return 0;
+ 
+ 	/* init */
+ 	kalMemZero(&rCmdUpdate, sizeof(rCmdUpdate));
+ 	kalMemCopy(rCmdUpdate.aucPeerMac, mac, 6);
+ 
+-	if (params->supported_rates != NULL) {
++	if (params->link_sta_params.supported_rates != NULL) {
+ 
+-		u4Temp = params->supported_rates_len;
++		u4Temp = params->link_sta_params.supported_rates_len;
+ 		if (u4Temp > CMD_PEER_UPDATE_SUP_RATE_MAX)
+ 			u4Temp = CMD_PEER_UPDATE_SUP_RATE_MAX;
+-		kalMemCopy(rCmdUpdate.aucSupRate, params->supported_rates, u4Temp);
++		kalMemCopy(rCmdUpdate.aucSupRate, params->link_sta_params.supported_rates, u4Temp);
+ 		rCmdUpdate.u2SupRateLen = u4Temp;
+ 	}
+ 
+@@ -2760,23 +2762,23 @@ mtk_cfg80211_change_station(struct wiphy *wiphy, struct net_device *ndev, const
+ 		rCmdUpdate.u2ExtCapLen = u4Temp;
+ 	}
+ 
+-	if (params->ht_capa != NULL) {
++	if (params->link_sta_params.ht_capa != NULL) {
+ 
+-		rCmdUpdate.rHtCap.u2CapInfo = params->ht_capa->cap_info;
+-		rCmdUpdate.rHtCap.ucAmpduParamsInfo = params->ht_capa->ampdu_params_info;
+-		rCmdUpdate.rHtCap.u2ExtHtCapInfo = params->ht_capa->extended_ht_cap_info;
+-		rCmdUpdate.rHtCap.u4TxBfCapInfo = params->ht_capa->tx_BF_cap_info;
+-		rCmdUpdate.rHtCap.ucAntennaSelInfo = params->ht_capa->antenna_selection_info;
++		rCmdUpdate.rHtCap.u2CapInfo = params->link_sta_params.ht_capa->cap_info;
++		rCmdUpdate.rHtCap.ucAmpduParamsInfo = params->link_sta_params.ht_capa->ampdu_params_info;
++		rCmdUpdate.rHtCap.u2ExtHtCapInfo = params->link_sta_params.ht_capa->extended_ht_cap_info;
++		rCmdUpdate.rHtCap.u4TxBfCapInfo = params->link_sta_params.ht_capa->tx_BF_cap_info;
++		rCmdUpdate.rHtCap.ucAntennaSelInfo = params->link_sta_params.ht_capa->antenna_selection_info;
+ 		kalMemCopy(rCmdUpdate.rHtCap.rMCS.arRxMask,
+-			   params->ht_capa->mcs.rx_mask, sizeof(rCmdUpdate.rHtCap.rMCS.arRxMask));
++			   params->link_sta_params.ht_capa->mcs.rx_mask, sizeof(rCmdUpdate.rHtCap.rMCS.arRxMask));
+ 
+-		rCmdUpdate.rHtCap.rMCS.u2RxHighest = params->ht_capa->mcs.rx_highest;
+-		rCmdUpdate.rHtCap.rMCS.ucTxParams = params->ht_capa->mcs.tx_params;
++		rCmdUpdate.rHtCap.rMCS.u2RxHighest = params->link_sta_params.ht_capa->mcs.rx_highest;
++		rCmdUpdate.rHtCap.rMCS.ucTxParams = params->link_sta_params.ht_capa->mcs.tx_params;
+ 		rCmdUpdate.fgIsSupHt = TRUE;
+ 	}
+ 	/* vht */
+ 
+-	if (params->vht_capa != NULL) {
++	if (params->link_sta_params.vht_capa != NULL) {
+ 		/* rCmdUpdate.rVHtCap */
+ 		/* rCmdUpdate.rVHtCap */
+ 	}
+@@ -2829,19 +2831,19 @@ mtk_cfg80211_change_station(struct wiphy *wiphy, struct net_device *ndev, u8 *ma
+ 
+ 	if (params == NULL)
+ 		return 0;
+-	else if (params->supported_rates == NULL)
++	else if (params->link_sta_params.supported_rates == NULL)
+ 		return 0;
+ 
+ 	/* init */
+ 	kalMemZero(&rCmdUpdate, sizeof(rCmdUpdate));
+ 	kalMemCopy(rCmdUpdate.aucPeerMac, mac, 6);
+ 
+-	if (params->supported_rates != NULL) {
++	if (params->link_sta_params.supported_rates != NULL) {
+ 
+-		u4Temp = params->supported_rates_len;
++		u4Temp = params->link_sta_params.supported_rates_len;
+ 		if (u4Temp > CMD_PEER_UPDATE_SUP_RATE_MAX)
+ 			u4Temp = CMD_PEER_UPDATE_SUP_RATE_MAX;
+-		kalMemCopy(rCmdUpdate.aucSupRate, params->supported_rates, u4Temp);
++		kalMemCopy(rCmdUpdate.aucSupRate, params->link_sta_params.supported_rates, u4Temp);
+ 		rCmdUpdate.u2SupRateLen = u4Temp;
+ 	}
+ 
+@@ -2863,23 +2865,23 @@ mtk_cfg80211_change_station(struct wiphy *wiphy, struct net_device *ndev, u8 *ma
+ 		rCmdUpdate.u2ExtCapLen = u4Temp;
+ 	}
+ 
+-	if (params->ht_capa != NULL) {
++	if (params->link_sta_params.ht_capa != NULL) {
+ 
+-		rCmdUpdate.rHtCap.u2CapInfo = params->ht_capa->cap_info;
+-		rCmdUpdate.rHtCap.ucAmpduParamsInfo = params->ht_capa->ampdu_params_info;
+-		rCmdUpdate.rHtCap.u2ExtHtCapInfo = params->ht_capa->extended_ht_cap_info;
+-		rCmdUpdate.rHtCap.u4TxBfCapInfo = params->ht_capa->tx_BF_cap_info;
+-		rCmdUpdate.rHtCap.ucAntennaSelInfo = params->ht_capa->antenna_selection_info;
++		rCmdUpdate.rHtCap.u2CapInfo = params->link_sta_params.ht_capa->cap_info;
++		rCmdUpdate.rHtCap.ucAmpduParamsInfo = params->link_sta_params.ht_capa->ampdu_params_info;
++		rCmdUpdate.rHtCap.u2ExtHtCapInfo = params->link_sta_params.ht_capa->extended_ht_cap_info;
++		rCmdUpdate.rHtCap.u4TxBfCapInfo = params->link_sta_params.ht_capa->tx_BF_cap_info;
++		rCmdUpdate.rHtCap.ucAntennaSelInfo = params->link_sta_params.ht_capa->antenna_selection_info;
+ 		kalMemCopy(rCmdUpdate.rHtCap.rMCS.arRxMask,
+-			   params->ht_capa->mcs.rx_mask, sizeof(rCmdUpdate.rHtCap.rMCS.arRxMask));
++			   params->link_sta_params.ht_capa->mcs.rx_mask, sizeof(rCmdUpdate.rHtCap.rMCS.arRxMask));
+ 
+-		rCmdUpdate.rHtCap.rMCS.u2RxHighest = params->ht_capa->mcs.rx_highest;
+-		rCmdUpdate.rHtCap.rMCS.ucTxParams = params->ht_capa->mcs.tx_params;
++		rCmdUpdate.rHtCap.rMCS.u2RxHighest = params->link_sta_params.ht_capa->mcs.rx_highest;
++		rCmdUpdate.rHtCap.rMCS.ucTxParams = params->link_sta_params.ht_capa->mcs.tx_params;
+ 		rCmdUpdate.fgIsSupHt = TRUE;
+ 	}
+ 	/* vht */
+ 
+-	if (params->vht_capa != NULL) {
++	if (params->link_sta_params.vht_capa != NULL) {
+ 		/* rCmdUpdate.rVHtCap */
+ 		/* rCmdUpdate.rVHtCap */
+ 	}
+diff --git a/os/linux/gl_init.c b/os/linux/gl_init.c
+index eb6cb59..321f199 100644
+--- a/os/linux/gl_init.c
++++ b/os/linux/gl_init.c
+@@ -114,7 +114,7 @@ typedef struct _WLANDEV_INFO_T {
+ 
+ MODULE_AUTHOR(NIC_AUTHOR);
+ MODULE_DESCRIPTION(NIC_DESC);
+-MODULE_SUPPORTED_DEVICE(NIC_NAME);
++/* MODULE_SUPPORTED_DEVICE() removed in 5.12 */
+ 
+ /* MODULE_LICENSE("MTK Propietary"); */
+ MODULE_LICENSE("Dual BSD/GPL");
+@@ -339,17 +339,111 @@ const UINT_32 mtk_cipher_suites[5] = {
+ 	WLAN_CIPHER_SUITE_AES_CMAC
+ };
+ 
++#if KERNEL_VERSION(6, 0, 0) <= CFG80211_VERSION_CODE
++/*
++ * NuEcho: cfg80211 ops moved to wireless_dev, gained link_id (MLO) and since
++ * 6.x receive the cookie from cfg80211. Thin wrappers keep the vendor
++ * functions as they are; this is a single-link STA, so link_id is ignored.
++ */
++static int mtk_cfg80211_add_key_wdev(struct wiphy *wiphy, struct wireless_dev *wdev,
++	int link_id, u8 key_index, bool pairwise, const u8 *mac_addr,
++	struct key_params *params)
++{
++	return mtk_cfg80211_add_key(wiphy, wdev->netdev, key_index, pairwise, mac_addr, params);
++}
++
++static int mtk_cfg80211_get_key_wdev(struct wiphy *wiphy, struct wireless_dev *wdev,
++	int link_id, u8 key_index, bool pairwise, const u8 *mac_addr, void *cookie,
++	void (*callback)(void *cookie, struct key_params *))
++{
++	return mtk_cfg80211_get_key(wiphy, wdev->netdev, key_index, pairwise, mac_addr,
++				    cookie, callback);
++}
++
++static int mtk_cfg80211_del_key_wdev(struct wiphy *wiphy, struct wireless_dev *wdev,
++	int link_id, u8 key_index, bool pairwise, const u8 *mac_addr)
++{
++	return mtk_cfg80211_del_key(wiphy, wdev->netdev, key_index, pairwise, mac_addr);
++}
++
++static int mtk_cfg80211_set_default_key_link(struct wiphy *wiphy, struct net_device *ndev,
++	int link_id, u8 key_index, bool unicast, bool multicast)
++{
++	return mtk_cfg80211_set_default_key(wiphy, ndev, key_index, unicast, multicast);
++}
++
++static int mtk_cfg80211_get_station_wdev(struct wiphy *wiphy, struct wireless_dev *wdev,
++	const u8 *mac, struct station_info *sinfo)
++{
++	return mtk_cfg80211_get_station(wiphy, wdev->netdev, mac, sinfo);
++}
++
++#if CFG_SUPPORT_TDLS
++static int mtk_cfg80211_change_station_wdev(struct wiphy *wiphy, struct wireless_dev *wdev,
++	const u8 *mac, struct station_parameters *params)
++{
++	return mtk_cfg80211_change_station(wiphy, wdev->netdev, mac, params);
++}
++
++static int mtk_cfg80211_add_station_wdev(struct wiphy *wiphy, struct wireless_dev *wdev,
++	const u8 *mac, struct station_parameters *params)
++{
++	return mtk_cfg80211_add_station(wiphy, wdev->netdev, mac, params);
++}
++
++static int mtk_cfg80211_del_station_wdev(struct wiphy *wiphy, struct wireless_dev *wdev,
++	struct station_del_parameters *params)
++{
++	return mtk_cfg80211_del_station(wiphy, wdev->netdev, params);
++}
++#endif
++
++static int mtk_cfg80211_remain_on_channel_ck(struct wiphy *wiphy, struct wireless_dev *wdev,
++	struct ieee80211_channel *chan, unsigned int duration, u64 cookie, const u8 *rx_addr)
++{
++	return mtk_cfg80211_remain_on_channel(wiphy, wdev, chan, duration, &cookie);
++}
++
++static int mtk_cfg80211_mgmt_tx_ck(struct wiphy *wiphy, struct wireless_dev *wdev,
++	struct cfg80211_mgmt_tx_params *params, u64 cookie)
++{
++	return mtk_cfg80211_mgmt_tx(wiphy, wdev, params, &cookie);
++}
++
++/* mgmt_frame_register (per type, on/off) became a bitmap of wanted subtypes */
++static void mtk_cfg80211_update_mgmt_regs(struct wiphy *wiphy, struct wireless_dev *wdev,
++	struct mgmt_frame_regs *upd)
++{
++	static const u16 stypes[] = { IEEE80211_STYPE_PROBE_REQ, IEEE80211_STYPE_ACTION };
++	int i;
++
++	for (i = 0; i < ARRAY_SIZE(stypes); i++)
++		mtk_cfg80211_mgmt_frame_register(wiphy, wdev, IEEE80211_FTYPE_MGMT | stypes[i],
++			!!(upd->interface_stypes & BIT(stypes[i] >> 4)));
++}
++
++#if CFG_SUPPORT_TDLS
++static int mtk_cfg80211_tdls_mgmt_link(struct wiphy *wiphy, struct net_device *dev,
++	const u8 *peer, int link_id, u8 action_code, u8 dialog_token, u16 status_code,
++	u32 peer_capability, bool initiator, const u8 *buf, size_t len)
++{
++	return mtk_cfg80211_tdls_mgmt(wiphy, dev, peer, action_code, dialog_token, status_code,
++				      peer_capability, initiator, buf, len);
++}
++#endif
++#endif
++
+ static struct cfg80211_ops mtk_wlan_ops = {
+ 	.change_virtual_intf = mtk_cfg80211_change_iface,
+-	.add_key = mtk_cfg80211_add_key,
+-	.get_key = mtk_cfg80211_get_key,
+-	.del_key = mtk_cfg80211_del_key,
+-	.set_default_key = mtk_cfg80211_set_default_key,
+-	.get_station = mtk_cfg80211_get_station,
++	.add_key = mtk_cfg80211_add_key_wdev,
++	.get_key = mtk_cfg80211_get_key_wdev,
++	.del_key = mtk_cfg80211_del_key_wdev,
++	.set_default_key = mtk_cfg80211_set_default_key_link,
++	.get_station = mtk_cfg80211_get_station_wdev,
+ #if CFG_SUPPORT_TDLS
+-	.change_station = mtk_cfg80211_change_station,
+-	.add_station = mtk_cfg80211_add_station,
+-	.del_station = mtk_cfg80211_del_station,
++	.change_station = mtk_cfg80211_change_station_wdev,
++	.add_station = mtk_cfg80211_add_station_wdev,
++	.del_station = mtk_cfg80211_del_station_wdev,
+ #endif
+ 	.scan = mtk_cfg80211_scan,
+ 	.connect = mtk_cfg80211_connect,
+@@ -369,11 +463,11 @@ static struct cfg80211_ops mtk_wlan_ops = {
+ 	.assoc = mtk_cfg80211_assoc,
+ 
+ 	/* Action Frame TX/RX */
+-	.remain_on_channel = mtk_cfg80211_remain_on_channel,
++	.remain_on_channel = mtk_cfg80211_remain_on_channel_ck,
+ 	.cancel_remain_on_channel = mtk_cfg80211_cancel_remain_on_channel,
+-	.mgmt_tx = mtk_cfg80211_mgmt_tx,
++	.mgmt_tx = mtk_cfg80211_mgmt_tx_ck,
+ 	/* .mgmt_tx_cancel_wait        = mtk_cfg80211_mgmt_tx_cancel_wait, */
+-	.mgmt_frame_register = mtk_cfg80211_mgmt_frame_register,
++	.update_mgmt_frame_registrations = mtk_cfg80211_update_mgmt_regs,
+ 
+ #ifdef CONFIG_NL80211_TESTMODE
+ 	.testmode_cmd = mtk_cfg80211_testmode_cmd,
+@@ -384,7 +478,7 @@ static struct cfg80211_ops mtk_wlan_ops = {
+ #endif
+ #if CFG_SUPPORT_TDLS
+ 	.tdls_oper = mtk_cfg80211_tdls_oper,
+-	.tdls_mgmt = mtk_cfg80211_tdls_mgmt,
++	.tdls_mgmt = mtk_cfg80211_tdls_mgmt_link,
+ #endif
+ };
+ 
+@@ -397,6 +491,8 @@ static const struct wiphy_vendor_command mtk_wlan_vendor_ops[] = {
+ 			.subcmd = WIFI_SUBCMD_GET_CHANNEL_LIST
+ 		},
+ 		.flags = WIPHY_VENDOR_CMD_NEED_WDEV | WIPHY_VENDOR_CMD_NEED_NETDEV,
++		/* cfg80211 >= 5.3 rejects vendor commands without a policy */
++		.policy = VENDOR_CMD_RAW_DATA,
+ 		.doit = mtk_cfg80211_vendor_get_channel_list
+ 	},
+ 	{
+@@ -405,6 +501,8 @@ static const struct wiphy_vendor_command mtk_wlan_vendor_ops[] = {
+ 			.subcmd = WIFI_SUBCMD_SET_COUNTRY_CODE
+ 		},
+ 		.flags = WIPHY_VENDOR_CMD_NEED_WDEV | WIPHY_VENDOR_CMD_NEED_NETDEV,
++		/* cfg80211 >= 5.3 rejects vendor commands without a policy */
++		.policy = VENDOR_CMD_RAW_DATA,
+ 		.doit = mtk_cfg80211_vendor_set_country_code
+ 	}
+ 
+@@ -530,7 +628,13 @@ unsigned int _cfg80211_classify8021d(struct sk_buff *skb)
+ }
+ #endif
+ 
+-#if KERNEL_VERSION(4, 19, 0) <= LINUX_VERSION_CODE
++#if KERNEL_VERSION(5, 2, 0) <= LINUX_VERSION_CODE
++u16 wlanSelectQueue(struct net_device *dev, struct sk_buff *skb,
++		struct net_device *sb_dev)
++{
++	return mtk_wlan_ndev_select_queue(skb);
++}
++#elif KERNEL_VERSION(4, 19, 0) <= LINUX_VERSION_CODE
+ u16 wlanSelectQueue(struct net_device *dev, struct sk_buff *skb,
+ 		struct net_device *nd, select_queue_fallback_t fallback)
+ {
+@@ -2249,8 +2353,7 @@ static void nicTxDirectTimerCheckSkbQWrapper(struct timer_list *timer)
+ {
+ 	P_ADAPTER_T prAdapter =
+ 		container_of(timer, ADAPTER_T, rTxDirectSkbTimer);
+-	P_GLUE_INFO_T prGlueInfo =
+-		container_of(prAdapter, GLUE_INFO_T, prAdapter);
++	P_GLUE_INFO_T prGlueInfo = prAdapter->prGlueInfo;	/* prAdapter is a pointer member */
+ 
+ 	nicTxDirectTimerCheckSkbQ((unsigned long) prGlueInfo);
+ }
+@@ -2260,8 +2363,7 @@ static void nicTxDirectTimerCheckHifQWrapper(struct timer_list *timer)
+ {
+ 	P_ADAPTER_T prAdapter =
+ 		container_of(timer, ADAPTER_T, rTxDirectHifTimer);
+-	P_GLUE_INFO_T prGlueInfo =
+-		container_of(prAdapter, GLUE_INFO_T, prAdapter);
++	P_GLUE_INFO_T prGlueInfo = prAdapter->prGlueInfo;	/* prAdapter is a pointer member */
+ 
+ 	nicTxDirectTimerCheckHifQ((unsigned long) prGlueInfo);
+ }
+@@ -2492,8 +2594,8 @@ static INT_32 wlanProbe(PVOID pvData, PVOID pvDriverData)
+ 
+ 		/* set MAC address */
+ 		if (prAdapter && prAdapter->rWifiVar.aucMacAddress) {
+-			kalMemCopy(prGlueInfo->prDevHandler->dev_addr,
+-			prAdapter->rWifiVar.aucMacAddress, ETH_ALEN);
++			eth_hw_addr_set(prGlueInfo->prDevHandler,
++			prAdapter->rWifiVar.aucMacAddress);	/* dev_addr is const (5.17) */
+ 			kalMemCopy(prGlueInfo->prDevHandler->perm_addr,
+ 			prGlueInfo->prDevHandler->dev_addr, ETH_ALEN);
+ 
+@@ -2799,8 +2901,8 @@ static VOID wlanRemove(VOID)
+ 
+ 	if (HAL_IS_TX_DIRECT(prAdapter)) {
+ 		if (prAdapter->fgTxDirectInited) {
+-			del_timer_sync(&prAdapter->rTxDirectSkbTimer);
+-			del_timer_sync(&prAdapter->rTxDirectHifTimer);
++			timer_delete_sync(&prAdapter->rTxDirectSkbTimer);
++			timer_delete_sync(&prAdapter->rTxDirectHifTimer);
+ 		}
+ 	}
+ 
+diff --git a/os/linux/gl_kal.c b/os/linux/gl_kal.c
+index 8806226..c5a39f2 100644
+--- a/os/linux/gl_kal.c
++++ b/os/linux/gl_kal.c
+@@ -599,7 +599,7 @@ VOID kalUpdateMACAddress(IN P_GLUE_INFO_T prGlueInfo, IN PUINT_8 pucMacAddr)
+ 	ASSERT(pucMacAddr);
+ 
+ 	if (UNEQUAL_MAC_ADDR(prGlueInfo->prDevHandler->dev_addr, pucMacAddr))
+-		memcpy(prGlueInfo->prDevHandler->dev_addr, pucMacAddr, PARAM_MAC_ADDR_LEN);
++		eth_hw_addr_set(prGlueInfo->prDevHandler, pucMacAddr);	/* dev_addr is const (5.17) */
+ 
+ }
+ 
+@@ -932,7 +932,7 @@ WLAN_STATUS kalRxIndicateOnePkt(IN P_GLUE_INFO_T prGlueInfo, IN PVOID pvPkt)
+ 	}
+ 
+ 	if (!in_interrupt())
+-		netif_rx_ni(prSkb);	/* only in non-interrupt context */
++		netif_rx(prSkb);	/* only in non-interrupt context */
+ 	else
+ 		netif_rx(prSkb);
+ 
+@@ -1070,8 +1070,13 @@ kalIndicateStatusAndComplete(IN P_GLUE_INFO_T prGlueInfo, IN WLAN_STATUS eStatus
+ 
+ 				#if KERNEL_VERSION(4, 14, 0) <= CFG80211_VERSION_CODE
+ 				memset(&roam_info, 0, sizeof(struct cfg80211_roam_info));
++#if KERNEL_VERSION(6, 0, 0) <= CFG80211_VERSION_CODE
++				roam_info.links[0].channel = prChannel;
++				roam_info.links[0].bssid = arBssid;
++#else
+ 				roam_info.channel = prChannel;
+ 				roam_info.bssid = arBssid;
++#endif
+ 				roam_info.req_ie = prGlueInfo->aucReqIe;
+ 				roam_info.req_ie_len = prGlueInfo->u4ReqIeLength;
+ 				roam_info.resp_ie = prGlueInfo->aucRspIe;
+@@ -3133,7 +3138,7 @@ static int idme_get_mac_addr(unsigned char *mac_addr, size_t addr_len)
+ 
+ 	old_fs = get_fs();
+ 	set_fs(get_ds());
+-	f->f_op->read(f, buf, IFHWADDRLEN * 2, &f->f_pos);
++	kernel_read(f, buf, IFHWADDRLEN * 2, &f->f_pos);
+ 	filp_close(f, NULL);
+ 	set_fs(old_fs);
+ 
+@@ -3535,7 +3540,7 @@ BOOLEAN kalSetTimer(IN P_GLUE_INFO_T prGlueInfo, IN UINT_32 u4Interval)
+ 	if (HAL_IS_RX_DIRECT(prGlueInfo->prAdapter)) {
+ 		mod_timer(&prGlueInfo->tickfn, jiffies + u4Interval * HZ / MSEC_PER_SEC);
+ 	} else {
+-		del_timer_sync(&(prGlueInfo->tickfn));
++		timer_delete_sync(&(prGlueInfo->tickfn));
+ 
+ 		prGlueInfo->tickfn.expires = jiffies + u4Interval * HZ / MSEC_PER_SEC;
+ 		add_timer(&(prGlueInfo->tickfn));
+@@ -3560,7 +3565,7 @@ BOOLEAN kalCancelTimer(IN P_GLUE_INFO_T prGlueInfo)
+ 
+ 	clear_bit(GLUE_FLAG_TIMEOUT_BIT, &prGlueInfo->ulFlag);
+ 
+-	if (del_timer_sync(&(prGlueInfo->tickfn)) >= 0)
++	if (timer_delete_sync(&(prGlueInfo->tickfn)) >= 0)
+ 		return TRUE;
+ 	else
+ 		return FALSE;
+@@ -4043,13 +4048,9 @@ UINT_8 kalGetRsnIeMfpCap(IN P_GLUE_INFO_T prGlueInfo)
+ struct file *kalFileOpen(const char *path, int flags, int rights)
+ {
+ 	struct file *filp = NULL;
+-	mm_segment_t oldfs;
+ 	int err = 0;
+ 
+-	oldfs = get_fs();
+-	set_fs(get_ds());
+ 	filp = filp_open(path, flags, rights);
+-	set_fs(oldfs);
+ 	if (IS_ERR(filp)) {
+ 		err = PTR_ERR(filp);
+ 		return NULL;
+@@ -4064,30 +4065,16 @@ VOID kalFileClose(struct file *file)
+ 
+ UINT_32 kalFileRead(struct file *file, unsigned long long offset, unsigned char *data, unsigned int size)
+ {
+-	mm_segment_t oldfs;
+-	int ret;
++	loff_t pos = offset;
+ 
+-	oldfs = get_fs();
+-	set_fs(get_ds());
+-
+-	ret = vfs_read(file, data, size, &offset);
+-
+-	set_fs(oldfs);
+-	return ret;
++	return kernel_read(file, data, size, &pos);
+ }
+ 
+ UINT_32 kalFileWrite(struct file *file, unsigned long long offset, unsigned char *data, unsigned int size)
+ {
+-	mm_segment_t oldfs;
+-	int ret;
+-
+-	oldfs = get_fs();
+-	set_fs(get_ds());
+-
+-	ret = vfs_write(file, data, size, &offset);
++	loff_t pos = offset;
+ 
+-	set_fs(oldfs);
+-	return ret;
++	return kernel_write(file, data, size, &pos);
+ }
+ 
+ UINT_32 kalWriteToFile(const PUINT_8 pucPath, BOOLEAN fgDoAppend, PUINT_8 pucData, UINT_32 u4Size)
+@@ -4847,7 +4834,7 @@ BOOLEAN kalMetCheckProfilingPacket(IN P_GLUE_INFO_T prGlueInfo, IN P_NATIVE_PACK
+ 
+ static unsigned long __read_mostly tracing_mark_write_addr;
+ 
+-static int __mt_find_tracing_mark_write_symbol_fn(void *prData, const char *pcNameBuf,
++static int __maybe_unused __mt_find_tracing_mark_write_symbol_fn(void *prData, const char *pcNameBuf,
+ 						   struct module *prModule, unsigned long ulAddress)
+ {
+ 	if (strcmp(pcNameBuf, "tracing_mark_write") == 0) {
+@@ -4859,8 +4846,7 @@ static int __mt_find_tracing_mark_write_symbol_fn(void *prData, const char *pcNa
+ 
+ static inline void __mt_update_tracing_mark_write_addr(void)
+ {
+-	if (unlikely(tracing_mark_write_addr == 0))
+-		kallsyms_on_each_symbol(__mt_find_tracing_mark_write_symbol_fn, NULL);
++	/* NuEcho: kallsyms_on_each_symbol() is not available to modules; MET tags stay off */
+ }
+ 
+ VOID kalMetTagPacket(IN P_GLUE_INFO_T prGlueInfo, IN P_NATIVE_PACKET prPacket, IN ENUM_TX_PROFILING_TAG_T eTag)
+@@ -4988,16 +4974,16 @@ static ssize_t kalMetPortWriteProcfs(struct file *file, const char __user *buffe
+ }
+ 
+ #if 0
+-const struct file_operations rMetProcFops = {
+-	.write = kalMetWriteProcfs
++const struct proc_ops rMetProcFops = {
++	.proc_write = kalMetWriteProcfs
+ };
+ #endif
+-const struct file_operations rMetProcCtrlFops = {
+-	.write = kalMetCtrlWriteProcfs
++const struct proc_ops rMetProcCtrlFops = {
++	.proc_write = kalMetCtrlWriteProcfs
+ };
+ 
+-const struct file_operations rMetProcPortFops = {
+-	.write = kalMetPortWriteProcfs
++const struct proc_ops rMetProcPortFops = {
++	.proc_write = kalMetPortWriteProcfs
+ };
+ 
+ int kalMetInitProcfs(IN P_GLUE_INFO_T prGlueInfo)
+@@ -5078,10 +5064,16 @@ nla_put_failure:
+ 
+ UINT_64 kalGetBootTime(void)
+ {
++#if KERNEL_VERSION(5, 0, 0) <= LINUX_VERSION_CODE
++	struct timespec64 ts;
++#else
+ 	struct timespec ts;
++#endif
+ 	UINT_64 bootTime = 0;
+ 
+-#if KERNEL_VERSION(2, 6, 39) <= LINUX_VERSION_CODE
++#if KERNEL_VERSION(5, 0, 0) <= LINUX_VERSION_CODE
++	ktime_get_boottime_ts64(&ts);
++#elif KERNEL_VERSION(2, 6, 39) <= LINUX_VERSION_CODE
+ 	get_monotonic_boottime(&ts);
+ #else
+ 	ts = ktime_to_timespec(ktime_get());
+diff --git a/os/linux/gl_p2p.c b/os/linux/gl_p2p.c
+index 674f4d9..d45100f 100644
+--- a/os/linux/gl_p2p.c
++++ b/os/linux/gl_p2p.c
+@@ -125,6 +125,118 @@ struct wireless_dev *gprP2pRoleWdev[KAL_P2P_NUM];
+ struct net_device *gPrP2pDev[KAL_P2P_NUM];
+ 
+ #if CFG_ENABLE_WIFI_DIRECT_CFG_80211
++#if KERNEL_VERSION(6, 0, 0) <= CFG80211_VERSION_CODE
++/* NuEcho: 7.x cfg80211 op signatures (see gl_init.c); single link, link_id ignored */
++static int p2p_add_key_wdev(struct wiphy *wiphy, struct wireless_dev *wdev, int link_id,
++	u8 key_index, bool pairwise, const u8 *mac_addr, struct key_params *params)
++{
++	return mtk_p2p_cfg80211_add_key(wiphy, wdev->netdev, key_index, pairwise, mac_addr, params);
++}
++
++static int p2p_get_key_wdev(struct wiphy *wiphy, struct wireless_dev *wdev, int link_id,
++	u8 key_index, bool pairwise, const u8 *mac_addr, void *cookie,
++	void (*callback)(void *cookie, struct key_params *))
++{
++	return mtk_p2p_cfg80211_get_key(wiphy, wdev->netdev, key_index, pairwise, mac_addr,
++					cookie, callback);
++}
++
++static int p2p_del_key_wdev(struct wiphy *wiphy, struct wireless_dev *wdev, int link_id,
++	u8 key_index, bool pairwise, const u8 *mac_addr)
++{
++	return mtk_p2p_cfg80211_del_key(wiphy, wdev->netdev, key_index, pairwise, mac_addr);
++}
++
++static int p2p_set_default_key_link(struct wiphy *wiphy, struct net_device *ndev, int link_id,
++	u8 key_index, bool unicast, bool multicast)
++{
++	return mtk_p2p_cfg80211_set_default_key(wiphy, ndev, key_index, unicast, multicast);
++}
++
++static int p2p_set_mgmt_key_wdev(struct wiphy *wiphy, struct wireless_dev *wdev, int link_id,
++	u8 key_index)
++{
++	return mtk_p2p_cfg80211_set_mgmt_key(wiphy, wdev->netdev, key_index);
++}
++
++static int p2p_get_station_wdev(struct wiphy *wiphy, struct wireless_dev *wdev,
++	const u8 *mac, struct station_info *sinfo)
++{
++	return mtk_p2p_cfg80211_get_station(wiphy, wdev->netdev, mac, sinfo);
++}
++
++static int p2p_del_station_wdev(struct wiphy *wiphy, struct wireless_dev *wdev,
++	struct station_del_parameters *params)
++{
++	return mtk_p2p_cfg80211_del_station(wiphy, wdev->netdev, params);
++}
++
++static int p2p_change_beacon_upd(struct wiphy *wiphy, struct net_device *dev,
++	struct cfg80211_ap_update *info)
++{
++	return mtk_p2p_cfg80211_change_beacon(wiphy, dev, &info->beacon);
++}
++
++static int p2p_stop_ap_link(struct wiphy *wiphy, struct net_device *dev, unsigned int link_id)
++{
++	return mtk_p2p_cfg80211_stop_ap(wiphy, dev);
++}
++
++static int p2p_set_wiphy_params_radio(struct wiphy *wiphy, int radio_idx, u32 changed)
++{
++	return mtk_p2p_cfg80211_set_wiphy_params(wiphy, changed);
++}
++
++static int p2p_set_bitrate_mask_link(struct wiphy *wiphy, struct net_device *dev,
++	unsigned int link_id, const u8 *peer, const struct cfg80211_bitrate_mask *mask)
++{
++	return mtk_p2p_cfg80211_set_bitrate_mask(wiphy, dev, peer, mask);
++}
++
++static int p2p_set_txpower_radio(struct wiphy *wiphy, struct wireless_dev *wdev,
++	int radio_idx, enum nl80211_tx_power_setting type, int mbm)
++{
++	return mtk_p2p_cfg80211_set_txpower(wiphy, wdev, type, mbm);
++}
++
++static int p2p_get_txpower_radio(struct wiphy *wiphy, struct wireless_dev *wdev,
++	int radio_idx, unsigned int link_id, int *dbm)
++{
++	return mtk_p2p_cfg80211_get_txpower(wiphy, wdev, dbm);
++}
++
++static int p2p_remain_on_channel_ck(struct wiphy *wiphy, struct wireless_dev *wdev,
++	struct ieee80211_channel *chan, unsigned int duration, u64 cookie, const u8 *rx_addr)
++{
++	return mtk_p2p_cfg80211_remain_on_channel(wiphy, wdev, chan, duration, &cookie);
++}
++
++static int p2p_mgmt_tx_ck(struct wiphy *wiphy, struct wireless_dev *wdev,
++	struct cfg80211_mgmt_tx_params *params, u64 cookie)
++{
++	return mtk_p2p_cfg80211_mgmt_tx(wiphy, wdev, params, &cookie);
++}
++
++static void p2p_update_mgmt_regs(struct wiphy *wiphy, struct wireless_dev *wdev,
++	struct mgmt_frame_regs *upd)
++{
++	static const u16 stypes[] = { IEEE80211_STYPE_PROBE_REQ, IEEE80211_STYPE_ACTION };
++	int i;
++
++	for (i = 0; i < ARRAY_SIZE(stypes); i++)
++		mtk_p2p_cfg80211_mgmt_frame_register(wiphy, wdev, IEEE80211_FTYPE_MGMT | stypes[i],
++			!!(upd->interface_stypes & BIT(stypes[i] >> 4)));
++}
++
++#if (CFG_SUPPORT_DFS_MASTER == 1)
++static int p2p_start_radar_detection_link(struct wiphy *wiphy, struct net_device *dev,
++	struct cfg80211_chan_def *chandef, u32 cac_time_ms, int link_id)
++{
++	return mtk_p2p_cfg80211_start_radar_detection(wiphy, dev, chandef, cac_time_ms);
++}
++#endif
++#endif
++
+ static struct cfg80211_ops mtk_p2p_ops = {
+ #if (CFG_ENABLE_WIFI_DIRECT_CFG_80211 != 0)
+ 	/* Froyo */
+@@ -133,34 +245,34 @@ static struct cfg80211_ops mtk_p2p_ops = {
+ 	.del_virtual_intf = mtk_p2p_cfg80211_del_iface,
+ 	.change_bss = mtk_p2p_cfg80211_change_bss,
+ 	.scan = mtk_p2p_cfg80211_scan,
+-	.remain_on_channel = mtk_p2p_cfg80211_remain_on_channel,
++	.remain_on_channel = p2p_remain_on_channel_ck,
+ 	.cancel_remain_on_channel = mtk_p2p_cfg80211_cancel_remain_on_channel,
+-	.mgmt_tx = mtk_p2p_cfg80211_mgmt_tx,
++	.mgmt_tx = p2p_mgmt_tx_ck,
+ 	.mgmt_tx_cancel_wait = mtk_p2p_cfg80211_mgmt_tx_cancel_wait,
+ 	.connect = mtk_p2p_cfg80211_connect,
+ 	.disconnect = mtk_p2p_cfg80211_disconnect,
+ 	.deauth = mtk_p2p_cfg80211_deauth,
+ 	.disassoc = mtk_p2p_cfg80211_disassoc,
+ 	.start_ap = mtk_p2p_cfg80211_start_ap,
+-	.change_beacon = mtk_p2p_cfg80211_change_beacon,
+-	.stop_ap = mtk_p2p_cfg80211_stop_ap,
+-	.set_wiphy_params = mtk_p2p_cfg80211_set_wiphy_params,
+-	.del_station = mtk_p2p_cfg80211_del_station,
+-	.set_bitrate_mask = mtk_p2p_cfg80211_set_bitrate_mask,
+-	.mgmt_frame_register = mtk_p2p_cfg80211_mgmt_frame_register,
+-	.get_station = mtk_p2p_cfg80211_get_station,
+-	.add_key = mtk_p2p_cfg80211_add_key,
+-	.get_key = mtk_p2p_cfg80211_get_key,
+-	.del_key = mtk_p2p_cfg80211_del_key,
+-	.set_default_key = mtk_p2p_cfg80211_set_default_key,
+-	.set_default_mgmt_key = mtk_p2p_cfg80211_set_mgmt_key,
++	.change_beacon = p2p_change_beacon_upd,
++	.stop_ap = p2p_stop_ap_link,
++	.set_wiphy_params = p2p_set_wiphy_params_radio,
++	.del_station = p2p_del_station_wdev,
++	.set_bitrate_mask = p2p_set_bitrate_mask_link,
++	.update_mgmt_frame_registrations = p2p_update_mgmt_regs,
++	.get_station = p2p_get_station_wdev,
++	.add_key = p2p_add_key_wdev,
++	.get_key = p2p_get_key_wdev,
++	.del_key = p2p_del_key_wdev,
++	.set_default_key = p2p_set_default_key_link,
++	.set_default_mgmt_key = p2p_set_mgmt_key_wdev,
+ 	.join_ibss = mtk_p2p_cfg80211_join_ibss,
+ 	.leave_ibss = mtk_p2p_cfg80211_leave_ibss,
+-	.set_tx_power = mtk_p2p_cfg80211_set_txpower,
+-	.get_tx_power = mtk_p2p_cfg80211_get_txpower,
++	.set_tx_power = p2p_set_txpower_radio,
++	.get_tx_power = p2p_get_txpower_radio,
+ 	.set_power_mgmt = mtk_p2p_cfg80211_set_power_mgmt,
+ #if (CFG_SUPPORT_DFS_MASTER == 1)
+-	.start_radar_detection = mtk_p2p_cfg80211_start_radar_detection,
++	.start_radar_detection = p2p_start_radar_detection_link,
+ #if KERNEL_VERSION(3, 13, 0) <= CFG80211_VERSION_CODE
+ 	.channel_switch = mtk_p2p_cfg80211_channel_switch,
+ #endif
+@@ -179,6 +291,8 @@ static const struct wiphy_vendor_command mtk_p2p_vendor_ops[] = {
+ 			.subcmd = WIFI_SUBCMD_GET_CHANNEL_LIST
+ 		},
+ 		.flags = WIPHY_VENDOR_CMD_NEED_WDEV | WIPHY_VENDOR_CMD_NEED_NETDEV,
++		/* cfg80211 >= 5.3 rejects vendor commands without a policy */
++		.policy = VENDOR_CMD_RAW_DATA,
+ 		.doit = mtk_cfg80211_vendor_get_channel_list
+ 	},
+ 	{
+@@ -187,6 +301,8 @@ static const struct wiphy_vendor_command mtk_p2p_vendor_ops[] = {
+ 			.subcmd = WIFI_SUBCMD_SET_COUNTRY_CODE
+ 		},
+ 		.flags = WIPHY_VENDOR_CMD_NEED_WDEV | WIPHY_VENDOR_CMD_NEED_NETDEV,
++		/* cfg80211 >= 5.3 rejects vendor commands without a policy */
++		.policy = VENDOR_CMD_RAW_DATA,
+ 		.doit = mtk_cfg80211_vendor_set_country_code
+ 	},
+ };
+@@ -934,7 +1050,7 @@ BOOLEAN glRegisterP2P(P_GLUE_INFO_T prGlueInfo, const char *prDevName, const cha
+ 		COPY_MAC_ADDR(rMacAddr, prAdapter->rMyMacAddr);
+ 		rMacAddr[0] |= 0x2;
+ 		rMacAddr[0] ^= i << 2;	/* change to local administrated address */
+-		kalMemCopy(prGlueInfo->prP2PInfo[i]->prDevHandler->dev_addr, rMacAddr, ETH_ALEN);
++		eth_hw_addr_set(prGlueInfo->prP2PInfo[i]->prDevHandler, rMacAddr);	/* dev_addr is const (5.17) */
+ 		kalMemCopy(prGlueInfo->prP2PInfo[i]->prDevHandler->perm_addr,
+ 			prGlueInfo->prP2PInfo[i]->prDevHandler->dev_addr,
+ 			   ETH_ALEN);
+diff --git a/os/linux/gl_p2p_cfg80211.c b/os/linux/gl_p2p_cfg80211.c
+index 1277f75..9a8a082 100644
+--- a/os/linux/gl_p2p_cfg80211.c
++++ b/os/linux/gl_p2p_cfg80211.c
+@@ -440,7 +440,7 @@ struct wireless_dev *mtk_p2p_cfg80211_add_iface(struct wiphy *wiphy,
+ 			else
+ 				rMacAddr[0] ^= prGlueInfo->prAdapter->prP2pInfo->u4DeviceNum << 2;
+ 		}
+-		kalMemCopy(prNewNetDevice->dev_addr, rMacAddr, ETH_ALEN);
++		eth_hw_addr_set(prNewNetDevice, rMacAddr);	/* dev_addr is const (5.17) */
+ 		kalMemCopy(prNewNetDevice->perm_addr, rMacAddr, ETH_ALEN);
+ 
+ 		DBGLOG(P2P, TRACE, "mtk_p2p_cfg80211_add_iface ucBssIdx=%d\n", prNetDevPriv->ucBssIdx);
+@@ -1981,7 +1981,7 @@ int mtk_p2p_cfg80211_remain_on_channel(struct wiphy *wiphy,
+ 		prGlueInfo = *((P_GLUE_INFO_T *) wiphy_priv(wiphy));
+ 		prGlueP2pDevInfo = prGlueInfo->prP2PDevInfo;
+ 
+-		*cookie = prGlueP2pDevInfo->u8Cookie++;
++		/* NuEcho: cfg80211 (6.x+) allocates *cookie */
+ 
+ 		prMsgChnlReq = cnmMemAlloc(prGlueInfo->prAdapter, RAM_TYPE_MSG, sizeof(MSG_P2P_CHNL_REQUEST_T));
+ 
+@@ -2085,7 +2085,7 @@ int mtk_p2p_cfg80211_mgmt_tx(struct wiphy *wiphy,
+ 			}
+ 		}
+ 		/* The owner of this function please check following line*/
+-		*cookie = prGlueInfo->u8Cookie++;
++		/* NuEcho: cfg80211 (6.x+) allocates *cookie */
+ 
+ 		/* Channel & Channel Type & Wait time are ignored. */
+ 		prMsgTxReq = cnmMemAlloc(prGlueInfo->prAdapter, RAM_TYPE_MSG, sizeof(MSG_P2P_MGMT_TX_REQUEST_T));
+@@ -2194,7 +2194,7 @@ int mtk_p2p_cfg80211_mgmt_tx(struct wiphy *wiphy,
+ 			}
+ 		}
+ 
+-		*cookie = prGlueP2pDevInfo->u8Cookie++;
++		/* NuEcho: cfg80211 (6.x+) allocates *cookie */
+ 
+ 		/* Channel & Channel Type & Wait time are ignored. */
+ 		prMsgTxReq = cnmMemAlloc(prGlueInfo->prAdapter, RAM_TYPE_MSG, sizeof(MSG_P2P_MGMT_TX_REQUEST_T));
+diff --git a/os/linux/gl_p2p_kal.c b/os/linux/gl_p2p_kal.c
+index 4bd6b87..eb051e6 100644
+--- a/os/linux/gl_p2p_kal.c
++++ b/os/linux/gl_p2p_kal.c
+@@ -1383,13 +1383,13 @@ kalP2PGOStationUpdate(IN P_GLUE_INFO_T prGlueInfo,
+ 			rStationInfo.assoc_req_ies = prCliStaRec->pucAssocReqIe;
+ 			rStationInfo.assoc_req_ies_len = prCliStaRec->u2AssocReqIeLen;
+ 
+-			cfg80211_new_sta(prP2pGlueInfo->aprRoleHandler,
++			cfg80211_new_sta(prP2pGlueInfo->aprRoleHandler->ieee80211_ptr,
+ 					 /* struct net_device * dev, */
+ 					 prCliStaRec->aucMacAddr, &rStationInfo, GFP_KERNEL);
+ 		} else {
+ 			++prP2pGlueInfo->i4Generation;
+ 
+-			cfg80211_del_sta(prP2pGlueInfo->aprRoleHandler,
++			cfg80211_del_sta(prP2pGlueInfo->aprRoleHandler->ieee80211_ptr,
+ 					 /* struct net_device * dev, */
+ 					 prCliStaRec->aucMacAddr, GFP_KERNEL);
+ 		}
+@@ -1417,7 +1417,7 @@ VOID kalP2PRddDetectUpdate(IN P_GLUE_INFO_T prGlueInfo, IN UINT_8 ucRoleIndex)
+ 		}
+ 
+ 		/* cac start disable for next cac slot if enable in dfs channel */
+-		prGlueInfo->prP2PInfo[ucRoleIndex]->prWdev->cac_started = FALSE;
++		prGlueInfo->prP2PInfo[ucRoleIndex]->prWdev->links[0].cac_started = FALSE;
+ 		DBGLOG(INIT, INFO, "kalP2PRddDetectUpdate: Update to OS\n");
+ 		cfg80211_radar_event(prGlueInfo->prP2PInfo[ucRoleIndex]->prWdev->wiphy,
+ 				prGlueInfo->prP2PInfo[ucRoleIndex]->chandef, GFP_KERNEL);
+@@ -1456,7 +1456,7 @@ VOID kalP2PCacFinishedUpdate(IN P_GLUE_INFO_T prGlueInfo, IN UINT_8 ucRoleIndex)
+ 		DBGLOG(INIT, INFO, "kalP2PCacFinishedUpdate: Update to OS\n");
+ #if KERNEL_VERSION(3, 14, 0) <= CFG80211_VERSION_CODE
+ 		cfg80211_cac_event(prGlueInfo->prP2PInfo[ucRoleIndex]->prDevHandler,
+-				prGlueInfo->prP2PInfo[ucRoleIndex]->chandef, NL80211_RADAR_CAC_FINISHED, GFP_KERNEL);
++				prGlueInfo->prP2PInfo[ucRoleIndex]->chandef, NL80211_RADAR_CAC_FINISHED, GFP_KERNEL, 0);
+ #else
+ 		cfg80211_cac_event(prGlueInfo->prP2PInfo[ucRoleIndex]->prDevHandler,
+ 				NL80211_RADAR_CAC_FINISHED, GFP_KERNEL);
+diff --git a/os/linux/gl_proc.c b/os/linux/gl_proc.c
+index 31229d1..23e10eb 100644
+--- a/os/linux/gl_proc.c
++++ b/os/linux/gl_proc.c
+@@ -492,10 +492,7 @@ static ssize_t procCfgWrite(struct file *file, const char __user *buffer,
+ 
+ 
+ 	kalMemSet(g_aucProcBuf, 0, u4CopySize);
+-	if (u4CopySize >= (count+1))
+-		u4CopySize = count;
+-	else
+-		u4CopySize -= 1;
++	u4CopySize = min_t(size_t, count, sizeof(g_aucProcBuf) - 1);
+ 
+ 	pucTmp = g_aucProcBuf;
+ 	i4Pos = scnprintf(pucTmp, sizeof(g_aucProcBuf), "%s ", "set_cfg");
+@@ -558,10 +555,7 @@ static ssize_t procDriverCmdWrite(struct file *file, const char __user *buffer,
+ 
+ 
+ 	kalMemSet(g_aucProcBuf, 0, u4CopySize);
+-	if (u4CopySize >= (count+1))
+-		u4CopySize = count;
+-	else
+-		u4CopySize -= 1;
++	u4CopySize = min_t(size_t, count, sizeof(g_aucProcBuf) - 1);
+ 
+ 	if (copy_from_user(g_aucProcBuf, buffer, u4CopySize)) {
+ 		DBGLOG(INIT, ERROR, "error of copy from user\n");
+@@ -590,10 +584,7 @@ static ssize_t procDbgLevelWrite(struct file *file, const char __user *buffer,
+ 	UINT_32 u4CopySize = sizeof(g_aucProcBuf);
+ 
+ 	kalMemSet(g_aucProcBuf, 0, u4CopySize);
+-	if (u4CopySize >= count+1)
+-		u4CopySize = count;
+-	else
+-		u4CopySize -= 1;
++	u4CopySize = min_t(size_t, count, sizeof(g_aucProcBuf) - 1);
+ 
+ 	if (copy_from_user(g_aucProcBuf, buffer, u4CopySize)) {
+ 		DBGLOG(INIT, ERROR, "error of copy from user\n");
+@@ -932,49 +923,43 @@ out:
+ 	return ret;
+ }
+ 
+-static const struct file_operations dbglevel_ops = {
+-	.owner = THIS_MODULE,
+-	.read = procDbgLevelRead,
+-	.write = procDbgLevelWrite,
++static const struct proc_ops dbglevel_ops = {
++	.proc_read = procDbgLevelRead,
++	.proc_write = procDbgLevelWrite,
+ };
+ 
+ 
+-static const struct file_operations csidata_ops = {
+-	.owner = THIS_MODULE,
+-	.read = procCsiDataRead,
+-	.open = procCsiDataOpen,
+-	.release = procCsiDataRelease,
++static const struct proc_ops csidata_ops = {
++	.proc_read = procCsiDataRead,
++	.proc_open = procCsiDataOpen,
++	.proc_release = procCsiDataRelease,
+ };
+ 
+ 
+ #if WLAN_INCLUDE_PROC
+ #if	CFG_SUPPORT_EASY_DEBUG
+ 
+-static const struct file_operations efusedump_ops = {
+-	.owner	 = THIS_MODULE,
+-	.open	 = procEfuseDumpOpen,
+-	.read	 = seq_read,
+-	.llseek  = seq_lseek,
+-	.release = seq_release,
++static const struct proc_ops efusedump_ops = {
++	.proc_open	 = procEfuseDumpOpen,
++	.proc_read	 = seq_read,
++	.proc_lseek  = seq_lseek,
++	.proc_release = seq_release,
+ };
+ 
+-static const struct file_operations drivercmd_ops = {
+-	.owner = THIS_MODULE,
+-	.read = procDriverCmdRead,
+-	.write = procDriverCmdWrite,
++static const struct proc_ops drivercmd_ops = {
++	.proc_read = procDriverCmdRead,
++	.proc_write = procDriverCmdWrite,
+ };
+ 
+-static const struct file_operations cfg_ops = {
+-	.owner = THIS_MODULE,
+-	.read = procCfgRead,
+-	.write = procCfgWrite,
++static const struct proc_ops cfg_ops = {
++	.proc_read = procCfgRead,
++	.proc_write = procCfgWrite,
+ };
+ #endif
+ #endif
+ 
+-static const struct file_operations get_txpwr_tbl_ops = {
+-	.owner	 = THIS_MODULE,
+-	.read = procGetTxpwrTblRead,
++static const struct proc_ops get_txpwr_tbl_ops = {
++	.proc_read = procGetTxpwrTblRead,
+ };
+ 
+ /*******************************************************************************
+@@ -1098,10 +1083,9 @@ static ssize_t procMCRWrite(struct file *file, const char __user *buffer,
+ 
+ }				/* end of procMCRWrite() */
+ 
+-static const struct file_operations mcr_ops = {
+-	.owner = THIS_MODULE,
+-	.read = procMCRRead,
+-	.write = procMCRWrite,
++static const struct proc_ops mcr_ops = {
++	.proc_read = procMCRRead,
++	.proc_write = procMCRWrite,
+ };
+ 
+ #if CFG_SUPPORT_DEBUG_FS
+@@ -1140,10 +1124,7 @@ static ssize_t procRoamWrite(struct file *file, const char __user *buffer,
+ 	UINT_32 u4CopySize = sizeof(g_aucProcBuf);
+ 
+ 	kalMemSet(g_aucProcBuf, 0, u4CopySize);
+-	if (u4CopySize >= count+1)
+-		u4CopySize = count;
+-	else
+-		u4CopySize -= 1;
++	u4CopySize = min_t(size_t, count, sizeof(g_aucProcBuf) - 1);
+ 
+ 	if (copy_from_user(g_aucProcBuf, buffer, u4CopySize)) {
+ 		DBGLOG(INIT, ERROR, "error of copy from user\n");
+@@ -1165,10 +1146,9 @@ static ssize_t procRoamWrite(struct file *file, const char __user *buffer,
+ 	return count;
+ }
+ 
+-static const struct file_operations roam_ops = {
+-	.owner = THIS_MODULE,
+-	.read = procRoamRead,
+-	.write = procRoamWrite,
++static const struct proc_ops roam_ops = {
++	.proc_read = procRoamRead,
++	.proc_write = procRoamWrite,
+ };
+ 
+ static ssize_t procCountryRead(struct file *filp, char __user *buf, size_t count, loff_t *f_pos)
+@@ -1212,10 +1192,7 @@ static ssize_t procCountryWrite(struct file *file, const char __user *buffer,
+ 	UINT_32 u4CopySize = sizeof(g_aucProcBuf);
+ 
+ 	kalMemSet(g_aucProcBuf, 0, u4CopySize);
+-	if (u4CopySize >= count+1)
+-		u4CopySize = count;
+-	else
+-		u4CopySize -= 1;
++	u4CopySize = min_t(size_t, count, sizeof(g_aucProcBuf) - 1);
+ 
+ 	if (copy_from_user(g_aucProcBuf, buffer, u4CopySize)) {
+ 		DBGLOG(INIT, ERROR, "error of copy from user\n");
+@@ -1232,10 +1209,9 @@ static ssize_t procCountryWrite(struct file *file, const char __user *buffer,
+ 	return count;
+ }
+ 
+-static const struct file_operations country_ops = {
+-	.owner = THIS_MODULE,
+-	.read = procCountryRead,
+-	.write = procCountryWrite,
++static const struct proc_ops country_ops = {
++	.proc_read = procCountryRead,
++	.proc_write = procCountryWrite,
+ };
+ #endif
+ 
+diff --git a/os/linux/gl_wext.c b/os/linux/gl_wext.c
+index 4f0837b..72b6802 100644
+--- a/os/linux/gl_wext.c
++++ b/os/linux/gl_wext.c
+@@ -885,22 +885,22 @@ wext_get_name(IN struct net_device *prNetDev, IN struct iw_request_info *prIwrIn
+ 
+ 		switch (eNetWorkType) {
+ 		case PARAM_NETWORK_TYPE_DS:
+-			strncpy(pcName, "IEEE 802.11b", sizeof(((struct iwreq *)0)->u.name));
++			kal_strncpy(pcName, "IEEE 802.11b", sizeof(((struct iwreq *)0)->u.name));
+ 			break;
+ 		case PARAM_NETWORK_TYPE_OFDM24:
+-			strncpy(pcName, "IEEE 802.11bgn", sizeof(((struct iwreq *)0)->u.name));
++			kal_strncpy(pcName, "IEEE 802.11bgn", sizeof(((struct iwreq *)0)->u.name));
+ 			break;
+ 		case PARAM_NETWORK_TYPE_AUTOMODE:
+ 		case PARAM_NETWORK_TYPE_OFDM5:
+-			strncpy(pcName, "IEEE 802.11abgn", sizeof(((struct iwreq *)0)->u.name));
++			kal_strncpy(pcName, "IEEE 802.11abgn", sizeof(((struct iwreq *)0)->u.name));
+ 			break;
+ 		case PARAM_NETWORK_TYPE_FH:
+ 		default:
+-			strncpy(pcName, "IEEE 802.11", sizeof(((struct iwreq *)0)->u.name));
++			kal_strncpy(pcName, "IEEE 802.11", sizeof(((struct iwreq *)0)->u.name));
+ 			break;
+ 		}
+ 	} else {
+-		strncpy(pcName, "Disconnected", sizeof(((struct iwreq *)0)->u.name));
++		kal_strncpy(pcName, "Disconnected", sizeof(((struct iwreq *)0)->u.name));
+ 	}
+ 
+ 	return 0;
+diff --git a/os/linux/gl_wext_priv.c b/os/linux/gl_wext_priv.c
+index 0457cc5..d4f65fc 100644
+--- a/os/linux/gl_wext_priv.c
++++ b/os/linux/gl_wext_priv.c
+@@ -1948,7 +1948,7 @@ priv_set_driver(IN struct net_device *prNetDev,
+ 
+ 	ASSERT(IW_IS_GET(u2Cmd));
+ 	if (prIwReqData->data.length != 0) {
+-		if (!access_ok(VERIFY_READ, prIwReqData->data.pointer, prIwReqData->data.length)) {
++		if (!access_ok(prIwReqData->data.pointer, prIwReqData->data.length)) {
+ 			DBGLOG(REQ, INFO, "%s access_ok Read fail written = %d\n", __func__, i4BytesWritten);
+ 			return -EFAULT;
+ 		}
+@@ -1981,7 +1981,7 @@ priv_set_driver(IN struct net_device *prNetDev,
+ 	/* trick,hack in ./net/wireless/wext-priv.c ioctl_private_iw_point */
+ 	/* because the cmd number is even (set), the return string will not be copy_to_user */
+ 	ASSERT(IW_IS_SET(u2Cmd));
+-	if (!access_ok(VERIFY_WRITE, prIwReqData->data.pointer, i4BytesWritten)) {
++	if (!access_ok(prIwReqData->data.pointer, i4BytesWritten)) {
+ 		DBGLOG(REQ, INFO, "%s access_ok Write fail written = %d\n", __func__, i4BytesWritten);
+ 		return -EFAULT;
+ 	}
+diff --git a/os/linux/include/gl_kal.h b/os/linux/include/gl_kal.h
+index 050237b..0dab5d3 100644
+--- a/os/linux/include/gl_kal.h
++++ b/os/linux/include/gl_kal.h
+@@ -71,6 +71,24 @@
+ *                    E X T E R N A L   R E F E R E N C E S
+ ********************************************************************************
+ */
++#include <linux/string.h>
++#include <linux/sched/clock.h>	/* local_clock() */
++
++/*
++ * NuEcho: strncpy() was removed from the kernel (7.x). Same semantics as the
++ * old one (copy at most n, zero-pad, no forced NUL) so vendor callers behave
++ * exactly as before.
++ */
++static inline char *kal_strncpy(char *dest, const char *src, size_t n)
++{
++	size_t i = 0;
++
++	for (; i < n && src[i]; i++)
++		dest[i] = src[i];
++	for (; i < n; i++)
++		dest[i] = '\0';
++	return dest;
++}
+ #include "config.h"
+ #include "gl_typedef.h"
+ #include "gl_os.h"
+@@ -678,7 +696,7 @@ static inline void kalCfg80211ScanDone(struct cfg80211_scan_request *request,
+ 
+ /* string operation */
+ #define kalStrCpy(dest, src)                        strcpy(dest, src)
+-#define kalStrnCpy(dest, src, n)                    strncpy(dest, src, n)
++#define kalStrnCpy(dest, src, n)                    kal_strncpy(dest, src, n)
+ #define kalStrCmp(ct, cs)                           strcmp(ct, cs)
+ #define kalStrnCmp(ct, cs, n)                       strncmp(ct, cs, n)
+ #define kalStrChr(s, c)                             strchr(s, c)
+diff --git a/os/linux/include/gl_os.h b/os/linux/include/gl_os.h
+index 7e446a8..88ee1ed 100644
+--- a/os/linux/include/gl_os.h
++++ b/os/linux/include/gl_os.h
+@@ -986,7 +986,10 @@ void p2pSetMulticastListWorkQueueWrapper(P_GLUE_INFO_T prGlueInfo);
+ 
+ P_GLUE_INFO_T wlanGetGlueInfo(VOID);
+ 
+-#if KERNEL_VERSION(4, 19, 0) <= LINUX_VERSION_CODE
++#if KERNEL_VERSION(5, 2, 0) <= LINUX_VERSION_CODE
++u16 wlanSelectQueue(struct net_device *dev, struct sk_buff *skb,
++		struct net_device *sb_dev);
++#elif KERNEL_VERSION(4, 19, 0) <= LINUX_VERSION_CODE
+ u16 wlanSelectQueue(struct net_device *dev, struct sk_buff *skb,
+ 		struct net_device *nd, select_queue_fallback_t fallback);
+ #elif KERNEL_VERSION(3, 14, 0) <= LINUX_VERSION_CODE
+diff --git a/os/linux/platform.c b/os/linux/platform.c
+index 57bc832..cc5de97 100644
+--- a/os/linux/platform.c
++++ b/os/linux/platform.c
+@@ -317,43 +317,19 @@ static int nvram_read(char *filename, char *buf, ssize_t len, int offset)
+ 	struct file *fd;
+ 	int retLen = -1;
+ 
+-	mm_segment_t old_fs = get_fs();
+-
+-	set_fs(KERNEL_DS);
++	loff_t pos = offset;
+ 
++	/* NuEcho: no set_fs() since 5.18; f_op->read is NULL on read_iter filesystems */
+ 	fd = filp_open(filename, O_RDONLY, 0644);
+ 
+ 	if (IS_ERR(fd)) {
+ 		DBGLOG(INIT, INFO, "[nvram_read] : failed to open!!\n");
+-		set_fs(old_fs);
+ 		return -1;
+ 	}
+ 
+-	do {
+-		if ((fd->f_op == NULL) || (fd->f_op->read == NULL)) {
+-			DBGLOG(INIT, INFO, "[nvram_read] : file can not be read!!\n");
+-			break;
+-		}
+-
+-		if (fd->f_pos != offset) {
+-			if (fd->f_op->llseek) {
+-				if (fd->f_op->llseek(fd, offset, 0) != offset) {
+-					DBGLOG(INIT, INFO, "[nvram_read] : failed to seek!!\n");
+-					break;
+-				}
+-			} else {
+-				fd->f_pos = offset;
+-			}
+-		}
+-
+-		retLen = fd->f_op->read(fd, buf, len, &fd->f_pos);
+-
+-	} while (FALSE);
+-
++	retLen = kernel_read(fd, buf, len, &pos);
+ 	filp_close(fd, NULL);
+ 
+-	set_fs(old_fs);
+-
+ 	return retLen;
+ 
+ #else /* !CFG_SUPPORT_NVRAM */
+@@ -382,43 +358,19 @@ static int nvram_write(char *filename, char *buf, ssize_t len, int offset)
+ 	struct file *fd;
+ 	int retLen = -1;
+ 
+-	mm_segment_t old_fs = get_fs();
+-
+-	set_fs(KERNEL_DS);
++	loff_t pos = offset;
+ 
++	/* NuEcho: no set_fs() since 5.18; f_op->write is NULL on read_iter filesystems */
+ 	fd = filp_open(filename, O_WRONLY | O_CREAT, 0644);
+ 
+ 	if (IS_ERR(fd)) {
+ 		DBGLOG(INIT, INFO, "[nvram_write] : failed to open!!\n");
+-		set_fs(old_fs);
+ 		return -1;
+ 	}
+ 
+-	do {
+-		if ((fd->f_op == NULL) || (fd->f_op->write == NULL)) {
+-			DBGLOG(INIT, INFO, "[nvram_write] : file can not be write!!\n");
+-			break;
+-		}
+-		/* End of if */
+-		if (fd->f_pos != offset) {
+-			if (fd->f_op->llseek) {
+-				if (fd->f_op->llseek(fd, offset, 0) != offset) {
+-					DBGLOG(INIT, INFO, "[nvram_write] : failed to seek!!\n");
+-					break;
+-				}
+-			} else {
+-				fd->f_pos = offset;
+-			}
+-		}
+-
+-		retLen = fd->f_op->write(fd, buf, len, &fd->f_pos);
+-
+-	} while (FALSE);
+-
++	retLen = kernel_write(fd, buf, len, &pos);
+ 	filp_close(fd, NULL);
+ 
+-	set_fs(old_fs);
+-
+ 	return retLen;
+ 
+ #else /* !CFG_SUPPORT_NVRAMS */

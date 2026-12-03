@@ -10,8 +10,12 @@ mkdir -p /dev/pts && mount -t devpts devpts /dev/pts 2>/dev/null
 echo "donut: mainline $(uname -r) up" > /dev/kmsg
 echo "board: $(cat /proc/device-tree/model 2>/dev/null)" > /dev/kmsg
 
-# adb over USB (configfs + FunctionFS); failures go to the kernel log
+# USB network gadget + adbd over TCP; failures go to the kernel log
 /bin/usb-gadget &
+
+# Wi-Fi: MT7668 vendor driver in /lib/modules (bring-up: load by hand with
+#   insmod /lib/modules/wlan_mt6632_sdio.ko
+# until probe is proven; a crash in probe must not cost a reflash)
 
 # console is ttyS0 if LK's console= args didn't win; fall back to it explicitly
 exec setsid cttyhack sh -l </dev/ttyS0 >/dev/ttyS0 2>&1

@@ -94,10 +94,12 @@ def adb_to_fastboot():
             return False
         if "bootonce-bootloader" not in out:
             sys.exit(f"BCB write via adb did not read back ({out!r}); not rebooting")
-        # synchronous: a backgrounded reboot (even under setsid) dies with the
-        # adb shell session [verified 2026-12-02]; the connection just drops
+        # synchronous (a backgrounded reboot dies with the adb shell session), and
+        # SysRq-b rather than reboot -f: a driver wedged in probe holds its device
+        # lock and blocks the shutdown pass forever [verified 2026-12-02]
         try:
-            subprocess.run(["adb", "shell", "sync; reboot -f"], capture_output=True, timeout=10)
+            subprocess.run(["adb", "shell", "sync; echo b > /proc/sysrq-trigger"],
+                           capture_output=True, timeout=10)
         except subprocess.TimeoutExpired:
             pass
         return True

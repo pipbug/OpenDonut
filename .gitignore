@@ -19,5 +19,7 @@ out/
 initramfs/tiny*
 initramfs/adbd
 initramfs/hciprobe
+initramfs/*.ko
+initramfs/wifi.list
 initramfs/firmware/
 initramfs/tone-*.wav
