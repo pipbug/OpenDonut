@@ -97,7 +97,8 @@ class Bridge:
 
     def redraw(self):
         if time.monotonic() < self.overlay_until:
-            self.ring.fill((255, 255, 255), round(self.volume * 12 / 100))
+            # at least one segment, so 0 % is visible and not "ring off"
+            self.ring.fill((255, 255, 255), max(1, round(self.volume * 12 / 100)))
         elif self.muted:
             self.ring.fill((255, 0, 0))
         elif self.state in STATE_COLOR:
@@ -143,12 +144,19 @@ class Bridge:
             self.ws = None
             await asyncio.sleep(3)  # LVA not up (yet): retry
 
+    def at_limit(self, up):
+        return self.volume >= 100 if up else self.volume <= 0
+
     async def repeat(self, up):
         """Held volume key: silent steps from the tracked volume until the release."""
         await asyncio.sleep(REPEAT_DELAY)
         while True:
-            self.volume = max(0, min(100, self.volume + (STEP if up else -STEP)))
-            await self.send("command", "volume_set", {"volume": self.volume})
+            if self.at_limit(up):
+                # LVA sends no volume_status without a change: show the bar ourselves
+                asyncio.create_task(self.show_volume())
+            else:
+                self.volume = max(0, min(100, self.volume + (STEP if up else -STEP)))
+                await self.send("command", "volume_set", {"volume": self.volume})
             await asyncio.sleep(REPEAT_EVERY)
 
     async def input_loop(self, fd):
@@ -169,6 +177,8 @@ class Bridge:
                 elif typ == EV_KEY and code in (KEY_VOLUMEUP, KEY_VOLUMEDOWN):
                     cmd = "volume_up" if code == KEY_VOLUMEUP else "volume_down"
                     if value == 1:
+                        if self.at_limit(code == KEY_VOLUMEUP):
+                            asyncio.create_task(self.show_volume())  # already at 100 % / 0 %
                         await self.send("command", cmd)
                         if code in repeaters:
                             repeaters.pop(code).cancel()
