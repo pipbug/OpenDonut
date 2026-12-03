@@ -45,7 +45,7 @@ PKGS=(
     systemd-sysv udev dbus kmod systemd-resolved systemd-timesyncd
     iproute2 iputils-ping iw wpasupplicant
     bluez alsa-utils
-    procps less vim-tiny ca-certificates openssh-server
+    procps less vim-tiny ca-certificates openssh-server sudo
 )
 
 rm -rf "$ROOT"
