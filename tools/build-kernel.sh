@@ -3,7 +3,8 @@
 #
 # On the Mac (or any docker host): tools/build-kernel.sh [make targets...]
 #   - builds the freedonut-build image if missing
-#   - kernel tree lives on the docker volume "freedonut-linux" (case-sensitive)
+#   - kernel tree lives on the docker volume "freedonut-linux" (case-sensitive;
+#     FREEDONUT_VOLUME=name uses another, e.g. for a from-scratch test)
 #   - repo is bind-mounted at /freedonut; artifacts land in out/
 # Inside the container it re-execs itself with --inside.
 set -euo pipefail
@@ -14,7 +15,7 @@ REPO=$(cd "$(dirname "$0")/.." && pwd)
 if [[ "${1:-}" != "--inside" ]]; then
     docker image inspect freedonut-build >/dev/null 2>&1 || docker build -t freedonut-build "$REPO/tools"
     exec docker run --rm -t \
-        -v freedonut-linux:/build \
+        -v "${FREEDONUT_VOLUME:-freedonut-linux}":/build \
         -v "$REPO":/freedonut \
         freedonut-build /freedonut/tools/build-kernel.sh --inside "$@"
 fi

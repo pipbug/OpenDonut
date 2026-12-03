@@ -24,7 +24,7 @@ REPO=$(cd "$(dirname "$0")/.." && pwd)
 if [[ "${1:-}" != "--inside" ]]; then
     docker image inspect freedonut-build >/dev/null 2>&1 || docker build -t freedonut-build "$REPO/tools"
     exec docker run --rm -t --privileged \
-        -v freedonut-linux:/build \
+        -v "${FREEDONUT_VOLUME:-freedonut-linux}":/build \
         -v "$REPO":/freedonut \
         freedonut-build /freedonut/tools/build-rootfs.sh --inside
 fi
