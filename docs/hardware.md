@@ -57,11 +57,12 @@ Decoded from stock `audiodefault` pinmux against mt8516-pinfunc.h:
 | 36, 37, 38 | I2S0 BCK, LRCK, DI | unknown |
 | 20 | I2S3 DO | unknown |
 
-- Echo reference: AFE internal loopback DL1 -> AWB (`DL1_AWB_Record`) [techo5]. Needs the AFE driver; not a pin.
-- Speaker: DL1 96 kHz to TAS2770; 48 kHz gives HF static; plays S24_LE, silent on S32_LE [techo5].
+- Echo reference: AFE internal loopback DL1 -> AWB (`DL1_AWB_Record`) [techo5; verified 2026-12-02 on Fire OS and mainline]. Not a pin: AWB records O05/O06 <- I05/I06 (AFE_CONN2 bits 19/24), the same DL1 samples the speaker gets. Fire OS's `mixer` captures it continuously, S16 2 ch 48 kHz, period 768, alongside the mic TDM capture.
+- Speaker as Fire OS runs it [verified 2026-12-02, live AFE registers during a volume beep injected via gpio-keys]: DL1 memif (S16 2 ch 48 kHz, period 768, opened per sound) -> I05/I06 -> O03/O04 (AFE_CONN1 bit 21, AFE_CONN2 bit 6) -> I2S1 out, routed onto the I2S_8CH pads by AFE_I2S_CON1 bit 18 (0x41a0b: I2S, 32-bit slots, 48 kHz, low-jitter clock). ADDA DL (internal codec, headphone jack) is enabled alongside. HDMI memif (PCM 0 "HMDI_PLayback") stays closed. techo5's "DL1 96 kHz, 48 kHz gives HF static" does not match this unit's live state.
 - Headphone jack: SoC internal codec (ADDA) + ACCDET; rejects 96 kHz [techo5].
 - Mainline 7.3.7 has no MT8516/MT8167 AFE, machine or internal-codec driver [mainline]. BayLibre posted an MT8516 AFE series in 2019; not merged. NuEcho vendors MediaTek's AIoT BSP (mtk-v5.10) AFE in kernel/sound/mt8167 [verified working].
-- Speaker path [verified 2026-12-02, heard]: AFE HDMI memif -> HDMIO 8ch I2S (I2S_8CH pins 25/55/56/57, SoC clock provider, 16-bit slots for S16 with stock tdm-out-mode 1) -> TAS2770 ASI1 (I2S, left channel; ASI1 Sel must be Left). Stock Android exposes this as PCM 0 "HMDI_PLayback".
+- Speaker path on mainline [verified 2026-12-02, mics hear it at the same level as the earlier HDMI path]: DL1 -> I2S1 out (16-bit slots for S16) on the I2S_8CH pads (25/55/56/57, SoC clock provider) -> TAS2770 ASI1 (I2S, left channel; ASI1 Sel must be Left), as Fire OS runs it. The earlier HDMI memif -> HDMIO TDM-out route (tdm-out-mode 1) also reaches the amp, but AWB cannot tap it.
+- Echo reference on mainline [verified 2026-12-02]: hw:0,2 (AWB via the "DL Input" loopback BE), 48 kHz S16 stereo. A -20 dBFS tone on hw:0,0 reads back at exactly -20 dBFS, digital silence otherwise. Mic vs reference onset offset is constant within each stream (both memifs on APLL2); separately started captures differ by ~37 +- 2 ms of process start skew.
 - LED ring: 12 RGB, clockwise, segment 0 between vol-down and mute [techo5].
 
 ## Storage (GPT, 16 entries, no recovery partition)

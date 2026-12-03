@@ -2,10 +2,15 @@
 /*
  * ASoC machine driver for the Amazon Echo Dot 3rd gen (donut, MT8516).
  *
- * Playback: AFE HDMI memif (FE) -> HDMIO 8-channel I2S (BE, pins I2S_8CH) ->
- * TAS2770 ASI1. The SoC provides BCK/LRCK; the amp needs no MCLK.
- * Capture: two TLV320ADC3101 (2 mics each) share one TDM data line into
- * TDM_RX; AFE TDM_IN memif (FE) delivers 4 channels.
+ * Laid out as Fire OS runs it [verified 2026-12-02, live AFE registers]:
+ * - Speaker (hw:0,0): DL1 memif -> I05/I06 -> O03/O04 -> I2S1 out, muxed onto
+ *   the I2S_8CH pads (AFE_I2S_CON1 bit 18) -> TAS2770 ASI1. The SoC provides
+ *   BCK/LRCK; the amp needs no MCLK.
+ * - Mics (hw:0,1): two TLV320ADC3101 (2 mics each) share one TDM data line
+ *   into TDM_RX; AFE TDM_IN memif delivers 4 channels.
+ * - Echo reference (hw:0,2): AWB memif records O05/O06 <- I05/I06, the same
+ *   DL1 samples the speaker gets, sample-aligned and on the same APLL as the
+ *   mics (Fire OS's "DL1_AWB_Record", captured continuously at 48 kHz).
  * Structure follows MediaTek's mt8516-vesper.c (AIoT BSP mtk-v5.10).
  *
  * DT:
@@ -24,13 +29,24 @@
 #include <sound/soc.h>
 
 SND_SOC_DAILINK_DEFS(speaker_fe,
-	DAILINK_COMP_ARRAY(COMP_CPU("HDMI")),
+	DAILINK_COMP_ARRAY(COMP_CPU("DL1")),
 	DAILINK_COMP_ARRAY(COMP_DUMMY()),
 	DAILINK_COMP_ARRAY(COMP_EMPTY()));
 
 SND_SOC_DAILINK_DEFS(speaker_be,
-	DAILINK_COMP_ARRAY(COMP_CPU("HDMIO")),
+	DAILINK_COMP_ARRAY(COMP_CPU("I2S")),
 	DAILINK_COMP_ARRAY(COMP_CODEC(NULL, "tas2770 ASI1")),
+	DAILINK_COMP_ARRAY(COMP_EMPTY()));
+
+SND_SOC_DAILINK_DEFS(echo_ref_fe,
+	DAILINK_COMP_ARRAY(COMP_CPU("AWB")),
+	DAILINK_COMP_ARRAY(COMP_DUMMY()),
+	DAILINK_COMP_ARRAY(COMP_EMPTY()));
+
+/* Internal loopback: "DL Input" BE taps DL1's data (I05L/I06L) for AWB */
+SND_SOC_DAILINK_DEFS(echo_ref_be,
+	DAILINK_COMP_ARRAY(COMP_CPU("DL Input")),
+	DAILINK_COMP_ARRAY(COMP_DUMMY()),
 	DAILINK_COMP_ARRAY(COMP_EMPTY()));
 
 SND_SOC_DAILINK_DEFS(mic_fe,
@@ -119,9 +135,18 @@ static struct snd_soc_dai_link donut_dai_links[] = {
 		.capture_only = 1,
 		SND_SOC_DAILINK_REG(mic_fe),
 	},
-	/* Back end: HDMIO 8ch I2S out to the TAS2770; SoC is clock provider */
+	/* Front end: speaker loopback for echo cancellation (hw:0,2) */
 	{
-		.name = "HDMIO-TAS2770",
+		.name = "Echo Ref",
+		.stream_name = "Echo Ref Capture",
+		.trigger = { SND_SOC_DPCM_TRIGGER_POST, SND_SOC_DPCM_TRIGGER_POST },
+		.dynamic = 1,
+		.capture_only = 1,
+		SND_SOC_DAILINK_REG(echo_ref_fe),
+	},
+	/* Back end: I2S1 out on the I2S_8CH pads to the TAS2770; SoC is clock provider */
+	{
+		.name = "I2S-TAS2770",
 		.no_pcm = 1,
 		.playback_only = 1,
 		.dai_fmt = SND_SOC_DAIFMT_I2S | SND_SOC_DAIFMT_NB_NF |
@@ -136,10 +161,20 @@ static struct snd_soc_dai_link donut_dai_links[] = {
 		.init = donut_mic_init,
 		SND_SOC_DAILINK_REG(mic_be),
 	},
+	/* Back end: DL1 loopback into AWB */
+	{
+		.name = "DL-Loopback",
+		.no_pcm = 1,
+		.capture_only = 1,
+		SND_SOC_DAILINK_REG(echo_ref_be),
+	},
 };
 
 /*
  * Board defaults for controls, applied once the card's controls exist.
+ *
+ * AFE routing: DL1 (I05/I06) to I2S1 out via O03/O04 and to AWB via O05/O06,
+ * as Fire OS sets AFE_CONN1/2 while playing.
  *
  * TAS2770: powers up with ASI1 Sel = "I2C offset" (RX slot from TDM_CFG3),
  * which on this board plays an empty slot: silence with the stream running
@@ -153,6 +188,11 @@ static const struct {
 	const char *name;
 	long val;		/* enum item or integer, applied to every channel */
 } donut_ctl_defaults[] = {
+	{ "O03 I05 Switch", 1 },
+	{ "O04 I06 Switch", 1 },
+	{ "I2S O03_O04 Switch", 1 },
+	{ "O05 I05 Switch", 1 },
+	{ "O06 I06 Switch", 1 },
 	{ "ASI1 Sel", 1 },	/* "Left" */
 	{ "ADC1 Left Input DIF_2L_3L Capture Switch", 1 },
 	{ "ADC1 Right Input DIF_2R_3R Capture Switch", 1 },
