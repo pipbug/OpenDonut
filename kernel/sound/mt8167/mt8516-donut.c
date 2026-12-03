@@ -76,6 +76,12 @@ static struct snd_soc_codec_conf donut_codec_conf[DONUT_MIC_ADCS] = {
 	{ .name_prefix = "ADC2" },
 };
 
+/* I2S1 out: S16 in 32-bit slots (64 fs), matching the amp's 32-bit RX slots */
+static int donut_speaker_init(struct snd_soc_pcm_runtime *rtd)
+{
+	return snd_soc_dai_set_bclk_ratio(snd_soc_rtd_to_cpu(rtd, 0), 64);
+}
+
 /*
  * Formats differ per side, so they are set here instead of with .dai_fmt:
  * AFE TDM_IN non-I2S framing (it has no DSP_A; LEFT_J leaves its I2S bit
@@ -149,6 +155,7 @@ static struct snd_soc_dai_link donut_dai_links[] = {
 		.name = "I2S-TAS2770",
 		.no_pcm = 1,
 		.playback_only = 1,
+		.init = donut_speaker_init,
 		.dai_fmt = SND_SOC_DAIFMT_I2S | SND_SOC_DAIFMT_NB_NF |
 			   SND_SOC_DAIFMT_CBC_CFC,
 		SND_SOC_DAILINK_REG(speaker_be),

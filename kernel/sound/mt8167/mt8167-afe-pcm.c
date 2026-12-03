@@ -331,7 +331,8 @@ static int mt8167_afe_set_i2s_out(struct mtk_afe *afe, unsigned int rate,
 	      AFE_I2S_CON1_RATE(fs) |
 	      AFE_I2S_CON1_FORMAT_I2S;
 
-	if (bit_width > 16)
+	/* 32-bit slots for wide samples, or 16-bit samples in a 64 fs frame */
+	if (bit_width > 16 || afe->i2s_out_bclk_ratio == 64)
 		val |= AFE_I2S_CON1_WLEN_32BIT;
 
 	regmap_update_bits(afe->regmap, AFE_I2S_CON1, ~(u32)AFE_I2S_CON1_EN, val);
@@ -2472,7 +2473,25 @@ static const struct snd_soc_dai_ops mt8167_afe_dai_ops = {
 };
 
 /* BE DAIs */
+/*
+ * I2S1 out frame size: 64 sends 16-bit samples in 32-bit slots, as Amazon's
+ * Echo Dot 3 firmware runs DL1 S16 into the TAS2770 (AFE_I2S_CON1 0x41a0b).
+ * 0 or 32 keeps the frame size from the sample width.
+ */
+static int mt8167_afe_i2s_set_bclk_ratio(struct snd_soc_dai *dai,
+					 unsigned int ratio)
+{
+	struct mtk_afe *afe = snd_soc_dai_get_drvdata(dai);
+
+	if (ratio && ratio != 32 && ratio != 64)
+		return -EINVAL;
+
+	afe->i2s_out_bclk_ratio = ratio;
+	return 0;
+}
+
 static const struct snd_soc_dai_ops mt8167_afe_i2s_ops = {
+	.set_bclk_ratio	= mt8167_afe_i2s_set_bclk_ratio,
 	.startup	= mt8167_afe_i2s_startup,
 	.shutdown	= mt8167_afe_i2s_shutdown,
 	.hw_params	= mt8167_afe_i2s_hw_params,

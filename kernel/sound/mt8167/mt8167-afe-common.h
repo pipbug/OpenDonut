@@ -216,6 +216,7 @@ struct mtk_afe {
 	int afe_on_ref_cnt;
 	int adda_afe_on_ref_cnt;
 	int i2s_out_on_ref_cnt;
+	unsigned int i2s_out_bclk_ratio;	/* 0: from sample width */
 	int daibt_on_ref_cnt;
 	int irq_mode_ref_cnt[MT8167_AFE_IRQ_NUM];
 	int top_cg_ref_cnt[MT8167_AFE_CG_NUM];
