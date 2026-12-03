@@ -94,10 +94,19 @@
 	};
 
 	/*
-	 * Vproc is an RT5738 on i2c1@0x57; no mainline driver. LK leaves it at
-	 * a working voltage. No cpufreq until a driver exists or it is proven
-	 * compatible with rt5739.
+	 * Vproc is an RT5738 on i2c1@0x57; no mainline driver. LK leaves both
+	 * VSEL registers at 0xaa = 1.15 V (300 mV + 5 mV/step, the encoding the
+	 * stock DT's 0.3..1.3 V constraints imply) [read back 2026-12-03]. It is
+	 * described as fixed so mediatek-cpufreq can scale the clock only.
 	 */
+	reg_vproc: regulator-vproc {
+		compatible = "regulator-fixed";
+		regulator-name = "vproc";
+		regulator-min-microvolt = <1150000>;
+		regulator-max-microvolt = <1150000>;
+		regulator-always-on;
+		regulator-boot-on;
+	};
 
 	gpio-keys {
 		compatible = "gpio-keys";
@@ -155,10 +164,28 @@
  * match stock; stock 4.4 also drives the SPM/MCDI that wakes cores, which mainline
  * lacks for MT8516 [inferred]. Keep cores in WFI until that exists.
  */
-&cpu0 { /delete-property/ cpu-idle-states; };
-&cpu1 { /delete-property/ cpu-idle-states; };
-&cpu2 { /delete-property/ cpu-idle-states; };
-&cpu3 { /delete-property/ cpu-idle-states; };
+&cpu0 { /delete-property/ cpu-idle-states; proc-supply = <&reg_vproc>; };
+&cpu1 { /delete-property/ cpu-idle-states; proc-supply = <&reg_vproc>; };
+&cpu2 { /delete-property/ cpu-idle-states; proc-supply = <&reg_vproc>; };
+&cpu3 { /delete-property/ cpu-idle-states; proc-supply = <&reg_vproc>; };
+
+/*
+ * Vproc is fixed at LK's 1.15 V: keep only the points that voltage covers.
+ * 598 and 747.5 MHz are the stock 1.15 V OPPs; 1001 MHz is where LK leaves
+ * armpll at that voltage (every boot so far). The stock 1040..1300 MHz points
+ * need 1.2..1.3 V, i.e. a Vproc driver. mediatek-cpufreq also needs an OPP at
+ * or above its intermediate clock (mainpll_d2, 750.75 MHz): 1001 MHz is it.
+ */
+&cluster0_opp {
+	/delete-node/ opp-1040000000;
+	/delete-node/ opp-1196000000;
+	/delete-node/ opp-1300000000;
+
+	opp-1001000000 {
+		opp-hz = /bits/ 64 <1001000000>;
+		opp-microvolt = <1150000>;
+	};
+};
 
 /*
  * SCPSYS power domains, from mt8167.dtsi (stock calls this die MT8167B). LK leaves
@@ -631,7 +658,7 @@
 	pinctrl-names = "default";
 	pinctrl-0 = <&i2c1_pins>;
 	clock-frequency = <400000>;
-	status = "disabled";	/* RT5738 Vproc only; leave alone */
+	status = "okay";	/* RT5738 Vproc @0x57: no driver, read-only probing */
 };
 
 &i2c2 {
