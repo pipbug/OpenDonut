@@ -12,6 +12,7 @@
 #include <dt-bindings/gpio/gpio.h>
 #include <dt-bindings/input/input.h>
 #include <dt-bindings/leds/common.h>
+#include <dt-bindings/sound/tlv320adc3xxx.h>
 #include <dt-bindings/pinctrl/mt65xx.h>
 #include <dt-bindings/power/mt8167-power.h>
 #include "mt8516.dtsi"
@@ -301,24 +302,27 @@
 	 * Mic ADCs: 2x TLV320ADC3101 (stock DT mislabels them aic3101),
 	 * 4 analog mics over TDM into TDM_RX (GPIO101-103), S32 w/ 24 valid bits.
 	 */
-	adc@18 {
+	/*
+	 * Both share reset GPIO2 (stock enable-gpio, active low), held deasserted
+	 * by adc-reset-hog; without reset-gpios the driver soft-resets each chip
+	 * (kernel/patches/0004). No clocks: the PLL runs from the 2.048 MHz TDM
+	 * BCLK (0005). Slots and DSP format come from the machine driver (0006).
+	 * MICBIAS 2.5 V on both pins as Fire OS runs it [verified 2026-12-02].
+	 */
+	mic_adc0: adc@18 {
 		compatible = "ti,tlv320adc3101";
 		reg = <0x18>;
-		reset-gpios = <&pio 2 GPIO_ACTIVE_LOW>;	/* shared with adc@1a */
 		#sound-dai-cells = <0>;
-		status = "disabled";
+		ti,micbias1-vg = <ADC3XXX_MICBIAS_2_5V>;
+		ti,micbias2-vg = <ADC3XXX_MICBIAS_2_5V>;
 	};
 
-	/*
-	 * tlv320adc3xxx requires a reset GPIO and claims it exclusively, so the
-	 * second instance needs a driver patch (GPIOD_FLAGS_BIT_NONEXCLUSIVE).
-	 */
-	adc@1a {
+	mic_adc1: adc@1a {
 		compatible = "ti,tlv320adc3101";
 		reg = <0x1a>;
-		reset-gpios = <&pio 2 GPIO_ACTIVE_LOW>;
 		#sound-dai-cells = <0>;
-		status = "disabled";
+		ti,micbias1-vg = <ADC3XXX_MICBIAS_2_5V>;
+		ti,micbias2-vg = <ADC3XXX_MICBIAS_2_5V>;
 	};
 
 	/*
@@ -837,5 +841,6 @@
 		compatible = "amzn,donut-sound";
 		mediatek,platform = <&afe>;
 		mediatek,speaker-codec = <&tas2770>;
+		mediatek,mic-codecs = <&mic_adc0>, <&mic_adc1>;
 	};
 };

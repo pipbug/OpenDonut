@@ -4,6 +4,8 @@
  *
  * Playback: AFE HDMI memif (FE) -> HDMIO 8-channel I2S (BE, pins I2S_8CH) ->
  * TAS2770 ASI1. The SoC provides BCK/LRCK; the amp needs no MCLK.
+ * Capture: two TLV320ADC3101 (2 mics each) share one TDM data line into
+ * TDM_RX; AFE TDM_IN memif (FE) delivers 4 channels.
  * Structure follows MediaTek's mt8516-vesper.c (AIoT BSP mtk-v5.10).
  *
  * DT:
@@ -11,6 +13,7 @@
  *       compatible = "amzn,donut-sound";
  *       mediatek,platform = <&afe>;
  *       mediatek,speaker-codec = <&tas2770>;
+ *       mediatek,mic-codecs = <&mic_adc0>, <&mic_adc1>;
  *   };
  */
 
@@ -37,13 +40,65 @@ SND_SOC_DAILINK_DEFS(mic_fe,
 
 /*
  * Mic ADCs on TDM_RX (pins 101-103): two TLV320ADC3101 at i2c0 0x18/0x1a,
- * 4 slots x 32 bit at 16 kHz, SoC is clock master, ADC PLLs run from BCLK.
- * Dummy codec for now: the ADCs are configured from userspace (mic-init).
+ * 4 slots x 32 bit at 16 kHz, SoC is clock master, ADC PLLs run from BCLK
+ * (no MCLK on this board). ADC 0x18 sends slots 0-1, 0x1a slots 2-3, as
+ * Fire OS runs them [docs/hardware.md].
  */
+#define DONUT_MIC_ADCS		2
+#define DONUT_MIC_SLOTS		4
+#define DONUT_MIC_SLOT_WIDTH	32
+
 SND_SOC_DAILINK_DEFS(mic_be,
 	DAILINK_COMP_ARRAY(COMP_CPU("TDM_IN_IO")),
-	DAILINK_COMP_ARRAY(COMP_DUMMY()),
+	DAILINK_COMP_ARRAY(COMP_CODEC(NULL, "tlv320adc3xxx-hifi"),
+			   COMP_CODEC(NULL, "tlv320adc3xxx-hifi")),
 	DAILINK_COMP_ARRAY(COMP_EMPTY()));
+
+/* Both ADCs register the same controls: prefix them ("ADC1 ...", "ADC2 ...") */
+static struct snd_soc_codec_conf donut_codec_conf[DONUT_MIC_ADCS] = {
+	{ .name_prefix = "ADC1" },
+	{ .name_prefix = "ADC2" },
+};
+
+/*
+ * Formats differ per side, so they are set here instead of with .dai_fmt:
+ * AFE TDM_IN non-I2S framing (it has no DSP_A; LEFT_J leaves its I2S bit
+ * clear, as Fire OS runs it) with a 1-BCK frame pulse
+ * (mediatek,tdm-in-lrck-cycle = 1); ADCs in DSP mode, each on two slots.
+ */
+static int donut_mic_init(struct snd_soc_pcm_runtime *rtd)
+{
+	struct snd_soc_dai *cpu = snd_soc_rtd_to_cpu(rtd, 0);
+	struct snd_soc_dai *codec;
+	unsigned int mask;
+	int i, ret;
+
+	ret = snd_soc_dai_set_fmt(cpu, snd_soc_daifmt_clock_provider_flipped(
+			SND_SOC_DAIFMT_LEFT_J | SND_SOC_DAIFMT_NB_NF |
+			SND_SOC_DAIFMT_CBC_CFC));
+	if (ret)
+		return ret;
+
+	for_each_rtd_codec_dais(rtd, i, codec) {
+		ret = snd_soc_dai_set_fmt(codec, SND_SOC_DAIFMT_DSP_B |
+					  SND_SOC_DAIFMT_IB_NF |
+					  SND_SOC_DAIFMT_CBC_CFC);
+		if (ret)
+			return ret;
+
+		/*
+		 * The codec driver reads tx_mask (slots it drives); the core
+		 * sizes a capture stream's codec channels from rx_mask.
+		 */
+		mask = 0x3 << (2 * i);
+		ret = snd_soc_dai_set_tdm_slot(codec, mask, mask, DONUT_MIC_SLOTS,
+					       DONUT_MIC_SLOT_WIDTH);
+		if (ret)
+			return ret;
+	}
+
+	return 0;
+}
 
 static struct snd_soc_dai_link donut_dai_links[] = {
 	/* Front end: what userspace opens (hw:0,0) */
@@ -78,38 +133,78 @@ static struct snd_soc_dai_link donut_dai_links[] = {
 		.name = "TDMIN-ADC",
 		.no_pcm = 1,
 		.capture_only = 1,
-		/*
-		 * Non-I2S framing (the AFE has no DSP_A; LEFT_J leaves its I2S bit
-		 * clear, as Fire OS runs it) with a 1-BCK frame pulse
-		 * (mediatek,tdm-in-lrck-cycle = 1); ADCs in DSP mode.
-		 */
-		.dai_fmt = SND_SOC_DAIFMT_LEFT_J | SND_SOC_DAIFMT_NB_NF |
-			   SND_SOC_DAIFMT_CBC_CFC,
+		.init = donut_mic_init,
 		SND_SOC_DAILINK_REG(mic_be),
 	},
 };
 
 /*
- * The TAS2770 powers up with ASI1 Sel = "I2C offset" (RX slot from TDM_CFG3),
+ * Board defaults for controls, applied once the card's controls exist.
+ *
+ * TAS2770: powers up with ASI1 Sel = "I2C offset" (RX slot from TDM_CFG3),
  * which on this board plays an empty slot: silence with the stream running
  * [verified]. Select the left I2S channel.
+ *
+ * ADC3101s: mics are differential on IN2/IN3 (left IN2L-IN3L, right
+ * IN2R-IN3R), PGA 12 dB, unmuted: Fire OS's page 1 regs 52/55 = 0x3f,
+ * 59/60 = 0x18, page 0 reg 82 = 0x00 [docs/hardware.md].
  */
-static void donut_fixup_controls(struct snd_soc_card *card)
+static const struct {
+	const char *name;
+	long val;		/* enum item or integer, applied to every channel */
+} donut_ctl_defaults[] = {
+	{ "ASI1 Sel", 1 },	/* "Left" */
+	{ "ADC1 Left Input DIF_2L_3L Capture Switch", 1 },
+	{ "ADC1 Right Input DIF_2R_3R Capture Switch", 1 },
+	{ "ADC1 Left Input DIF_2L_3L Capture Volume", 1 },	/* 0 dB, not -6 */
+	{ "ADC1 Right Input DIF_2R_3R Capture Volume", 1 },
+	{ "ADC1 PGA Capture Volume", 24 },	/* 0.5 dB steps */
+	{ "ADC1 PGA Capture Switch", 1 },
+	{ "ADC2 Left Input DIF_2L_3L Capture Switch", 1 },
+	{ "ADC2 Right Input DIF_2R_3R Capture Switch", 1 },
+	{ "ADC2 Left Input DIF_2L_3L Capture Volume", 1 },	/* 0 dB, not -6 */
+	{ "ADC2 Right Input DIF_2R_3R Capture Volume", 1 },
+	{ "ADC2 PGA Capture Volume", 24 },
+	{ "ADC2 PGA Capture Switch", 1 },
+};
+
+static void donut_set_ctl(struct snd_soc_card *card, const char *name, long v)
 {
-	struct snd_kcontrol *kc = snd_soc_card_get_kcontrol(card, "ASI1 Sel");
+	struct snd_kcontrol *kc = snd_soc_card_get_kcontrol(card, name);
+	struct snd_ctl_elem_info *info;
 	struct snd_ctl_elem_value *val;
+	unsigned int i;
 
 	if (!kc) {
-		dev_warn(card->dev, "ASI1 Sel control not found\n");
+		dev_warn(card->dev, "control '%s' not found\n", name);
 		return;
 	}
+	info = kzalloc(sizeof(*info), GFP_KERNEL);
 	val = kzalloc(sizeof(*val), GFP_KERNEL);
-	if (!val)
-		return;
-	val->value.enumerated.item[0] = 1;	/* "Left" */
+	if (!info || !val)
+		goto out;
+	if (kc->info(kc, info) < 0)
+		goto out;
+	for (i = 0; i < info->count && i < ARRAY_SIZE(val->value.integer.value); i++) {
+		if (info->type == SNDRV_CTL_ELEM_TYPE_ENUMERATED)
+			val->value.enumerated.item[i] = v;
+		else
+			val->value.integer.value[i] = v;
+	}
 	if (kc->put(kc, val) < 0)
-		dev_warn(card->dev, "cannot set ASI1 Sel\n");
+		dev_warn(card->dev, "cannot set '%s'\n", name);
+out:
 	kfree(val);
+	kfree(info);
+}
+
+static void donut_fixup_controls(struct snd_soc_card *card)
+{
+	int i;
+
+	for (i = 0; i < ARRAY_SIZE(donut_ctl_defaults); i++)
+		donut_set_ctl(card, donut_ctl_defaults[i].name,
+			      donut_ctl_defaults[i].val);
 }
 
 static struct snd_soc_card donut_card = {
@@ -119,6 +214,8 @@ static struct snd_soc_card donut_card = {
 	.fixup_controls = donut_fixup_controls,
 	.dai_link = donut_dai_links,
 	.num_links = ARRAY_SIZE(donut_dai_links),
+	.codec_conf = donut_codec_conf,
+	.num_configs = ARRAY_SIZE(donut_codec_conf),
 };
 
 static int donut_sound_probe(struct platform_device *pdev)
@@ -137,6 +234,23 @@ static int donut_sound_probe(struct platform_device *pdev)
 	if (!speaker) {
 		of_node_put(platform);
 		return dev_err_probe(dev, -EINVAL, "mediatek,speaker-codec missing\n");
+	}
+
+	for (i = 0; i < DONUT_MIC_ADCS; i++) {
+		struct device_node *adc =
+			of_parse_phandle(dev->of_node, "mediatek,mic-codecs", i);
+
+		if (!adc) {
+			while (i--)
+				of_node_put(mic_be_codecs[i].of_node);
+			of_node_put(speaker);
+			of_node_put(platform);
+			return dev_err_probe(dev, -EINVAL,
+					     "mediatek,mic-codecs needs %d ADCs\n",
+					     DONUT_MIC_ADCS);
+		}
+		mic_be_codecs[i].of_node = adc;
+		donut_codec_conf[i].dlc.of_node = adc;
 	}
 
 	for_each_card_prelinks(card, i, link) {

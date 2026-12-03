@@ -1,0 +1,117 @@
+From: NuEcho <noreply@example.invalid>
+Subject: [PATCH] ASoC: tlv320adc3xxx: add TDM slot support
+
+Implement set_tdm_slot: program the data offset (CH_OFFSET_1) from the
+first TX slot and tri-state DOUT outside the ADC's own words, so several
+ADC3xxx can share one TDM data line. The chip sends left then right back
+to back, so the TX slots must be adjacent and the slot width must equal
+the word length. In TDM mode the BCLK used as PLL reference is
+rate x slots x slot width.
+
+Tested on the Echo Dot 3rd gen: two ADC3101 in DSP mode on a 4 x 32-bit
+16 kHz TDM bus (offsets 0 and 64 BCLKs).
+
+--- a/sound/soc/codecs/tlv320adc3xxx.c
++++ b/sound/soc/codecs/tlv320adc3xxx.c
+@@ -216,6 +216,7 @@
+ #define ADC3XXX_WLENGTH_SHIFT		4
+ #define ADC3XXX_CLKDIR_MASK		0x0c
+ #define ADC3XXX_CLKDIR_SHIFT		2
++#define ADC3XXX_DOUT_HIZ		0x01	/* DOUT Hi-Z outside own data */
+ 
+ /* Interface register bit patterns */
+ #define ADC3XXX_FORMAT_I2S		(0 << ADC3XXX_FORMAT_SHIFT)
+@@ -329,6 +330,8 @@
+ 	int master;
+ 	u8 page_no;
+ 	int use_pll;
++	unsigned int tdm_slots;		/* 0: no TDM, frame = 2 words */
++	unsigned int tdm_slot_width;
+ 	struct gpio_chip gpio_chip;
+ };
+ 
+@@ -1198,6 +1201,10 @@
+ static int adc3xxx_bclk_rate(struct adc3xxx *adc3xxx,
+ 			     struct snd_pcm_hw_params *params)
+ {
++	if (adc3xxx->tdm_slots)
++		return params_rate(params) * adc3xxx->tdm_slots *
++		       adc3xxx->tdm_slot_width;
++
+ 	return snd_soc_params_to_bclk(params);
+ }
+ 
+@@ -1248,6 +1255,12 @@
+ 		dev_err(component->dev, "Unsupported serial data format\n");
+ 		return -EINVAL;
+ 	}
++	/* In TDM the right word follows the left one directly */
++	if (adc3xxx->tdm_slots && width != adc3xxx->tdm_slot_width) {
++		dev_err(component->dev, "%d-bit samples in %u-bit TDM slots\n",
++			width, adc3xxx->tdm_slot_width);
++		return -EINVAL;
++	}
+ 	snd_soc_component_update_bits(component, ADC3XXX_INTERFACE_CTRL_1,
+ 				      ADC3XXX_WLENGTH_MASK, iface_len);
+ 	if (adc3xxx_divs[i].pll_p) { /* If PLL used for this mode */
+@@ -1386,6 +1399,52 @@
+ 					    clkdir | format);
+ 	if (ret < 0)
+ 		return ret;
++	return 0;
++}
++
++/*
++ * TDM: the ADC sends its left then right word back to back, starting
++ * CH_OFFSET_1 BCLKs after the frame start, and releases DOUT to high
++ * impedance outside them so that several devices can share one data line.
++ * tx_mask selects one slot or two adjacent slots; slot_width must equal the
++ * sample word length. slots = 0 returns to normal two-word frames.
++ */
++static int adc3xxx_set_tdm_slot(struct snd_soc_dai *dai, unsigned int tx_mask,
++				unsigned int rx_mask, int slots, int slot_width)
++{
++	struct snd_soc_component *component = dai->component;
++	struct adc3xxx *adc3xxx = snd_soc_component_get_drvdata(component);
++	unsigned int first, offset;
++
++	if (!slots) {
++		adc3xxx->tdm_slots = 0;
++		snd_soc_component_write(component, ADC3XXX_CH_OFFSET_1, 0);
++		snd_soc_component_update_bits(component, ADC3XXX_INTERFACE_CTRL_1,
++					      ADC3XXX_DOUT_HIZ, 0);
++		return 0;
++	}
++
++	if (!tx_mask || slot_width <= 0)
++		return -EINVAL;
++
++	first = __ffs(tx_mask);
++	if ((tx_mask >> first) > 0x3) {
++		dev_err(component->dev, "TX slots 0x%x not adjacent\n", tx_mask);
++		return -EINVAL;
++	}
++
++	offset = first * slot_width;
++	if (offset > 255) {
++		dev_err(component->dev, "TDM offset %u BCLKs out of range\n", offset);
++		return -EINVAL;
++	}
++
++	snd_soc_component_write(component, ADC3XXX_CH_OFFSET_1, offset);
++	snd_soc_component_update_bits(component, ADC3XXX_INTERFACE_CTRL_1,
++				      ADC3XXX_DOUT_HIZ, ADC3XXX_DOUT_HIZ);
++	adc3xxx->tdm_slots = slots;
++	adc3xxx->tdm_slot_width = slot_width;
++
+ 	return 0;
+ }
+ 
+@@ -1393,6 +1452,7 @@
+ 	.hw_params	= adc3xxx_hw_params,
+ 	.set_sysclk	= adc3xxx_set_dai_sysclk,
+ 	.set_fmt	= adc3xxx_set_dai_fmt,
++	.set_tdm_slot	= adc3xxx_set_tdm_slot,
+ };
+ 
+ static struct snd_soc_dai_driver adc3xxx_dai = {

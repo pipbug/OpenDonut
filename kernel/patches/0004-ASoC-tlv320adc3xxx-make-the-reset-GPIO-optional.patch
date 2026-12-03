@@ -1,0 +1,47 @@
+From: NuEcho <noreply@example.invalid>
+Subject: [PATCH] ASoC: tlv320adc3xxx: make the reset GPIO optional
+
+The binding lists reset-gpios as optional, but the driver requests it with
+devm_gpiod_get() and fails to probe without it. Boards where several
+ADC3xxx share one reset line (the Echo Dot 3rd gen has two ADC3101 on one
+GPIO, held deasserted by the board) cannot give each instance the line.
+
+Request it as optional and fall back to a software reset, so the register
+cache defaults still match the chip.
+
+--- a/sound/soc/codecs/tlv320adc3xxx.c
++++ b/sound/soc/codecs/tlv320adc3xxx.c
+@@ -1408,7 +1408,7 @@
+ 		return -ENOMEM;
+ 	adc3xxx->dev = dev;
+ 
+-	adc3xxx->rst_pin = devm_gpiod_get(dev, "reset", GPIOD_OUT_LOW);
++	adc3xxx->rst_pin = devm_gpiod_get_optional(dev, "reset", GPIOD_OUT_LOW);
+ 	if (IS_ERR(adc3xxx->rst_pin)) {
+ 		return dev_err_probe(dev, PTR_ERR(adc3xxx->rst_pin),
+ 				     "Failed to request rst_pin\n");
+@@ -1468,9 +1468,21 @@
+ 	adc3xxx->type = (uintptr_t)i2c_get_match_data(i2c);
+ 
+ 	/* Reset codec chip */
+-	gpiod_set_value_cansleep(adc3xxx->rst_pin, 1);
+-	usleep_range(2000, 100000); /* Requirement: > 10 ns (datasheet p13) */
+-	gpiod_set_value_cansleep(adc3xxx->rst_pin, 0);
++	if (adc3xxx->rst_pin) {
++		gpiod_set_value_cansleep(adc3xxx->rst_pin, 1);
++		usleep_range(2000, 100000); /* Requirement: > 10 ns (datasheet p13) */
++		gpiod_set_value_cansleep(adc3xxx->rst_pin, 0);
++	} else {
++		/*
++		 * No reset line of our own (absent, or shared with another
++		 * device and held deasserted by the board): software reset,
++		 * so the register cache defaults hold.
++		 */
++		ret = regmap_write(adc3xxx->regmap, ADC3XXX_RESET, ADC3XXX_SOFT_RESET);
++		if (ret < 0)
++			goto err_unprepare_mclk;
++		usleep_range(1000, 2000);
++	}
+ 
+ 	/* Potentially set up pins used as GPIOs */
+ 	adc3xxx_init_gpio(adc3xxx);

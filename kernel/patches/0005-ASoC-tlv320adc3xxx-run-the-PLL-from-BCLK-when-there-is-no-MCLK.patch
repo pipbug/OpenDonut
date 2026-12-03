@@ -1,0 +1,132 @@
+From: NuEcho <noreply@example.invalid>
+Subject: [PATCH] ASoC: tlv320adc3xxx: run the PLL from BCLK when there is no MCLK
+
+The ADC3xxx PLL can take BCLK as its reference (PLL_CLKIN = BCLK), but
+the driver insists on an MCLK clock. Make the clock optional: without it
+the codec must be a clock consumer, the PLL reference is the BCLK rate
+(sample rate x frame size), and CLKGEN_MUX selects BCLK -> PLL -> CODEC_CLKIN.
+
+Add the divider set for 16 kHz from a 2.048 MHz BCLK (4 x 32-bit TDM
+slots): P = 1, R = 1, J = 40 -> 81.92 MHz, NADC 10, MADC 4, AOSR 128.
+This is what Amazon's Echo Dot 3rd gen firmware programs into its two
+ADC3101.
+
+--- a/sound/soc/codecs/tlv320adc3xxx.c
++++ b/sound/soc/codecs/tlv320adc3xxx.c
+@@ -257,6 +257,8 @@
+ 			 (ADC3XXX_CODEC_CLKIN_PLL_CLK << ADC3XXX_CODEC_CLKIN_SHIFT))
+ #define ADC3XXX_NO_PLL	((ADC3XXX_PLL_CLKIN_ZERO << ADC3XXX_PLL_CLKIN_SHIFT) | \
+ 			 (ADC3XXX_CODEC_CLKIN_MCLK << ADC3XXX_CODEC_CLKIN_SHIFT))
++#define ADC3XXX_USE_PLL_BCLK ((ADC3XXX_PLL_CLKIN_BCLK << ADC3XXX_PLL_CLKIN_SHIFT) | \
++			      (ADC3XXX_CODEC_CLKIN_PLL_CLK << ADC3XXX_CODEC_CLKIN_SHIFT))
+ 
+ /*  Analog PGA control bits */
+ #define ADC3XXX_LPGA_MUTE		0x80
+@@ -493,6 +495,7 @@
+ 	/* 11.025k rate */
+ 	{ 12000000, 11025, 1, 1, 6, 8208, 29, 2, 128 },
+ 	/* 16k rate */
++	{ 2048000, 16000, 1, 1, 40, 0000, 10, 4, 128 }, /* BCLK, 4 x 32-bit slots */
+ 	{ 12000000, 16000, 1, 1, 7, 1680, 21, 2, 128 },
+ 	{ 12288000, 16000, 1, 1, 7, 0000, 21, 2, 128 },
+ 	/* 22.05k rate */
+@@ -1188,6 +1191,16 @@
+ 				(adc3xxx_divs[i].pll_d >> 8) & ADC3XXX_PLLD_MSB_MASK);
+ }
+ 
++/*
++ * Without an MCLK the PLL runs from BCLK, which the clock provider generates
++ * at rate x frame size.
++ */
++static int adc3xxx_bclk_rate(struct adc3xxx *adc3xxx,
++			     struct snd_pcm_hw_params *params)
++{
++	return snd_soc_params_to_bclk(params);
++}
++
+ static int adc3xxx_hw_params(struct snd_pcm_substream *substream,
+ 			     struct snd_pcm_hw_params *params,
+ 			     struct snd_soc_dai *dai)
+@@ -1198,8 +1211,17 @@
+ 	int i, width = 16;
+ 	u8 iface_len, bdiv;
+ 
+-	i = adc3xxx_get_divs(component->dev, adc3xxx->sysclk,
+-			     params_rate(params), adc3xxx->pll_mode);
++	if (adc3xxx->mclk) {
++		i = adc3xxx_get_divs(component->dev, adc3xxx->sysclk,
++				     params_rate(params), adc3xxx->pll_mode);
++	} else {
++		int bclk = adc3xxx_bclk_rate(adc3xxx, params);
++
++		if (bclk < 0)
++			return bclk;
++		i = adc3xxx_get_divs(component->dev, bclk, params_rate(params),
++				     ADC3XXX_PLL_ENABLE);
++	}
+ 
+ 	if (i < 0)
+ 		return i;
+@@ -1230,7 +1252,8 @@
+ 				      ADC3XXX_WLENGTH_MASK, iface_len);
+ 	if (adc3xxx_divs[i].pll_p) { /* If PLL used for this mode */
+ 		adc3xxx_setup_pll(component, i);
+-		snd_soc_component_write(component, ADC3XXX_CLKGEN_MUX, ADC3XXX_USE_PLL);
++		snd_soc_component_write(component, ADC3XXX_CLKGEN_MUX,
++					adc3xxx->mclk ? ADC3XXX_USE_PLL : ADC3XXX_USE_PLL_BCLK);
+ 		if (!adc3xxx->use_pll) {
+ 			snd_soc_dapm_add_routes(dapm, adc3xxx_pll_intercon,
+ 						ARRAY_SIZE(adc3xxx_pll_intercon));
+@@ -1307,6 +1330,10 @@
+ 
+ 	switch (fmt & SND_SOC_DAIFMT_CLOCK_PROVIDER_MASK) {
+ 	case SND_SOC_DAIFMT_CBP_CFP:
++		if (!adc3xxx->mclk) {
++			dev_err(component->dev, "Clock provider mode needs MCLK\n");
++			return -EINVAL;
++		}
+ 		master = 1;
+ 		clkdir = ADC3XXX_BCLK_MASTER | ADC3XXX_WCLK_MASTER;
+ 		break;
+@@ -1414,15 +1441,12 @@
+ 				     "Failed to request rst_pin\n");
+ 	}
+ 
+-	adc3xxx->mclk = devm_clk_get(dev, NULL);
++	/*
++	 * Without a clocks property the PLL runs from BCLK (the codec must
++	 * then be a clock consumer, and BCLK must match a PLL table entry).
++	 */
++	adc3xxx->mclk = devm_clk_get_optional(dev, NULL);
+ 	if (IS_ERR(adc3xxx->mclk)) {
+-		/*
+-		 * The chip itself supports running off the BCLK either
+-		 * directly or via the PLL, but the driver does not (yet), so
+-		 * having a specified mclk is required. Otherwise, we could
+-		 * use the lack of a clocks property to indicate when BCLK is
+-		 * intended as the clock source.
+-		 */
+ 		return dev_err_probe(dev, PTR_ERR(adc3xxx->mclk),
+ 				     "Failed to acquire MCLK\n");
+ 	} else if (adc3xxx->mclk) {
+--- a/Documentation/devicetree/bindings/sound/ti,tlv320adc3xxx.yaml
++++ b/Documentation/devicetree/bindings/sound/ti,tlv320adc3xxx.yaml
+@@ -41,7 +41,9 @@
+ 
+   clocks:
+     maxItems: 1
+-    description: Master clock (MCLK)
++    description:
++      Master clock (MCLK). If absent, the internal PLL runs from BCLK and the
++      codec must be a clock consumer on its audio interface.
+ 
+   ti,dmdin-gpio1:
+     $ref: /schemas/types.yaml#/definitions/uint32
+@@ -131,7 +133,6 @@
+ required:
+   - compatible
+   - reg
+-  - clocks
+ 
+ unevaluatedProperties: false
+ 

@@ -24,6 +24,10 @@ Status: **ready** = small, self-contained, verified on hardware; **needs work**
 |---|---|---|
 | MT8167/MT8516 AFE driver | kernel/sound/mt8167, from MediaTek's AIoT BSP (mtk-v5.10), ported to 7.3. Mainline has none (BayLibre's 2019 MT8516 series was not merged). | needs work: rewrite onto the common `mtk-base-afe`/`mtk-afe-fe-dai` framework like mt8365, drop debugfs/SPDIF-in extras, DT binding YAML, coordinate authorship with MediaTek/BayLibre |
 | donut machine driver | kernel/sound/mt8167/mt8516-donut.c | needs work: depends on the AFE; consider audio-graph-card2 instead of a board driver |
+| kernel/patches/0004 | tlv320adc3xxx: reset-gpios optional (binding already says so; driver used devm_gpiod_get and failed without it), software reset fallback | Two ADC3101 on one shared, hogged reset line probe [verified 2026-12-02] | ready |
+| kernel/patches/0005 | tlv320adc3xxx: PLL from BCLK when no MCLK clock (devm_clk_get_optional, CLKGEN_MUX BCLK->PLL, reject provider mode without MCLK), 2.048 MHz/16 kHz divider entry; binding: clocks no longer required | Registers match Fire OS, 4 mics hear a test tone [verified 2026-12-02] | ready; needs a dt-bindings ack (split the YAML hunk into its own patch) |
+| kernel/patches/0006 | tlv320adc3xxx: set_tdm_slot (CH_OFFSET_1 from first TX slot, DOUT Hi-Z, TDM BCLK for the PLL) | Two ADCs share one TDM line, offsets 0/64 [verified 2026-12-02] | ready; mention that the core sizes capture codec channels from rx_mask, so callers pass the mask in both |
+| tlv320adc3xxx reg_defaults | Table has regs 54/55 (GPIO2/DOUT pin control) = 0x00; the chip reads 0x02/0x02 after soft reset [verified 2026-12-02] | idea: small fix, check against the datasheet first |
 | TAS2770 ASI1 Sel default | Machine driver forces "Left"; arguably fine as-is (board policy), not a codec bug | not upstream material |
 
 ## Devicetree (arch/arm64/boot/dts/mediatek, list: devicetree + linux-mediatek)
