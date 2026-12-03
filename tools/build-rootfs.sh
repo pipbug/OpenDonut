@@ -45,7 +45,7 @@ PKGS=(
     systemd-sysv udev dbus kmod systemd-resolved systemd-timesyncd
     iproute2 iputils-ping iw wpasupplicant
     bluez alsa-utils
-    procps less vim-tiny ca-certificates openssh-server sudo
+    procps less vim-tiny ca-certificates openssh-server sudo e2fsprogs
 )
 
 rm -rf "$ROOT"
@@ -75,7 +75,7 @@ install -m 0644 /freedonut/initramfs/firmware/mediatek/mt7668pr2h.bin "$ROOT/usr
 # --- services ---
 chroot "$ROOT" systemctl enable systemd-networkd systemd-resolved systemd-timesyncd \
     usb-gadget.service adbd.service wpa_supplicant@wlan0.service serial-getty@ttyS0.service \
-    donut-wifi-mac.service donut-bt-addr.service
+    donut-wifi-mac.service donut-bt-addr.service donut-persist.service
 chroot "$ROOT" systemctl disable wpa_supplicant.service 2>/dev/null || true
 ln -sf /run/systemd/resolve/stub-resolv.conf "$ROOT/etc/resolv.conf"
 # per-device identity is generated on first boot, not baked into the image

@@ -1,3 +1,4 @@
 # FreeDonut rootfs on system_b, by GPT name (the ext4 label changed when
 # the project was renamed: freedonut_b now, nuecho_b on early installs)
 PARTLABEL=system_b	/	ext4	defaults,noatime,errors=remount-ro	0	1
+PARTLABEL=userdata	/data	ext4	defaults,noatime,nofail,x-systemd.device-timeout=10s	0	2

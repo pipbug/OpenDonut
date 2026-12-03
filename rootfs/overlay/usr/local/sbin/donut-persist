@@ -1,0 +1,26 @@
+#!/bin/sh
+# Keep device state on userdata (/data, ext4) so it survives rootfs reflashes:
+# each path below is bind-mounted from /data/freedonut/<path>, seeded from the
+# rootfs copy the first time. Without /data nothing changes (state then lives on
+# the rootfs as before). Fire OS on system_a mounts the same ext4 as its /data;
+# our state stays under freedonut/.
+set -e
+P=/data/freedonut
+PATHS="/etc/wpa_supplicant /var/lib/bluetooth /etc/ssh /root /var/log/journal"
+
+mountpoint -q /data || { echo "/data not mounted; state stays on the rootfs"; exit 0; }
+mkdir -p "$P"
+for d in $PATHS; do
+	t="$P$d"
+	if [ ! -d "$t" ]; then
+		mkdir -p "$t"
+		if [ -d "$d" ]; then
+			cp -a "$d/." "$t/"
+			chmod --reference="$d" "$t"
+			chown --reference="$d" "$t"
+		fi
+	fi
+	mkdir -p "$d"
+	mountpoint -q "$d" || mount --bind "$t" "$d"
+done
+echo "persistent: $PATHS"

@@ -1,0 +1,13 @@
+[Unit]
+Description=Bind-mount persistent state from userdata (/data/freedonut)
+DefaultDependencies=no
+RequiresMountsFor=/data
+Before=local-fs.target systemd-journal-flush.service ssh-hostkeys.service ssh.service bluetooth.service wpa_supplicant@wlan0.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/donut-persist
+
+[Install]
+WantedBy=local-fs.target
