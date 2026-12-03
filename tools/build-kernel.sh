@@ -85,22 +85,21 @@ for p in "${AT_PATCHES[@]}"; do [[ $p -nt donut/initramfs/adbd ]] && at_stale=1;
 if [[ ! -x donut/initramfs/adbd || $at_stale == 1 ]]; then
     ( cd /build
       pool=http://archive.ubuntu.com/ubuntu/pool/universe/a/android-tools
-      if [[ ! -d android-tools-$AT ]]; then
-          wget -q "$pool/android-tools_$AT.orig.tar.xz" "$pool/android-tools_$AT-$AT_DEB.debian.tar.xz"
-          printf '%s  %s\n%s  %s\n' "$AT_ORIG_SHA" "android-tools_$AT.orig.tar.xz" \
-              "$AT_DEB_SHA" "android-tools_$AT-$AT_DEB.debian.tar.xz" | sha256sum -c -
-          mkdir android-tools-$AT
-          tar xf "android-tools_$AT.orig.tar.xz" -C android-tools-$AT --strip-components=1
-          tar xf "android-tools_$AT-$AT_DEB.debian.tar.xz" -C android-tools-$AT
-          rm android-tools_$AT*.tar.xz
-          ( cd android-tools-$AT
-            grep -v '^#' debian/patches/series | while read -r p; do
-                [[ -n $p ]] && patch -p1 -s < "debian/patches/$p"; done )
-      fi
+      # tarballs are kept; the tree is extracted fresh for every rebuild so that
+      # edited patches in tools/patches/ always apply to pristine sources
+      for t in "android-tools_$AT.orig.tar.xz" "android-tools_$AT-$AT_DEB.debian.tar.xz"; do
+          [[ -f $t ]] || wget -q "$pool/$t"
+      done
+      printf '%s  %s\n%s  %s\n' "$AT_ORIG_SHA" "android-tools_$AT.orig.tar.xz" \
+          "$AT_DEB_SHA" "android-tools_$AT-$AT_DEB.debian.tar.xz" | sha256sum -c - >/dev/null
+      rm -rf android-tools-$AT && mkdir android-tools-$AT
+      tar xf "android-tools_$AT.orig.tar.xz" -C android-tools-$AT --strip-components=1
+      tar xf "android-tools_$AT-$AT_DEB.debian.tar.xz" -C android-tools-$AT
       cd android-tools-$AT
+      grep -v '^#' debian/patches/series | while read -r p; do
+          [[ -n $p ]] && patch -p1 -s < "debian/patches/$p"; done
       for p in "${AT_PATCHES[@]}"; do
-          patch -p1 -R --dry-run -s -f < "/build/linux-$KVER/$p" >/dev/null 2>&1 ||
-              patch -p1 -N -s < "/build/linux-$KVER/$p"
+          patch -p1 -s < "/build/linux-$KVER/$p"
       done
       # clean objects: Debian's makefile has no header dependencies (adb.h patches)
       rm -rf b && mkdir b && cd b
