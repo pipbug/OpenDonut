@@ -43,11 +43,21 @@ cp /bin/busybox donut/initramfs/busybox   # busybox-static (aarch64), gitignored
 
 # --- tinyalsa (static) + test tone for the initramfs; outputs gitignored ---
 TA=2.0.0; TA_SHA=573ae0b2d3480851c1d2a12503ead2beea27f92d44ed47b74b553ba947994ef1
-if [[ ! -x donut/initramfs/tinyplay ]]; then
+# tools/patches/tinyalsa-*.patch: pcm_state() must not push a stale appl_ptr
+# through the SYNC_PTR fallback (arm64 has no status/control mmap); unpatched,
+# RW-mode capture re-reads old ring data and RW playback xruns at once.
+TA_PATCHES=(donut/tools/patches/tinyalsa-$TA-*.patch)
+ta_stale=0
+for p in "${TA_PATCHES[@]}"; do [[ $p -nt donut/initramfs/tinyplay ]] && ta_stale=1; done
+if [[ ! -x donut/initramfs/tinyplay || $ta_stale == 1 ]]; then
     ( cd /build && { [[ -d tinyalsa-$TA ]] || {
         wget -q -O tinyalsa.tgz "https://github.com/tinyalsa/tinyalsa/archive/refs/tags/v$TA.tar.gz"
         echo "$TA_SHA  tinyalsa.tgz" | sha256sum -c - && tar xzf tinyalsa.tgz && rm tinyalsa.tgz; }; }
       cd tinyalsa-$TA
+      for p in "${TA_PATCHES[@]}"; do
+          patch -p1 -R --dry-run -s -f < "/build/linux-$KVER/$p" >/dev/null 2>&1 ||
+              patch -p1 -N -s < "/build/linux-$KVER/$p"
+      done
       lib="src/pcm.c src/pcm_hw.c src/pcm_plugin.c src/mixer.c src/mixer_hw.c src/mixer_plugin.c src/snd_card_plugin.c src/limits.c"
       for u in tinyplay tinycap tinymix tinypcminfo; do
           gcc -O2 -s -static -Iinclude -o "/nuecho/initramfs/$u" "utils/$u.c" $lib -ldl 2>/dev/null ||

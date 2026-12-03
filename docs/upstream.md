@@ -35,4 +35,4 @@ Status: **ready** = small, self-contained, verified on hardware; **needs work**
 
 ## Out-of-tree tooling (not kernel)
 
-- tinyalsa 2.0 read/write mode starts playback with `appl_ptr` 0 on 7.3 and xruns at once; mmap mode works. Investigate and report to tinyalsa if it reproduces elsewhere.
+- tinyalsa 2.0.0: `pcm_state()` calls `pcm_sync_ptr(pcm, 0)`. Where the kernel refuses the status/control mmap (arm/arm64), tinyalsa falls back to the SYNC_PTR ioctl, and flags 0 make the kernel take tinyalsa's stale cached `appl_ptr`. `pcm_generic_transfer()` calls `pcm_state()` before every read/write, so RW playback xruns at once and RW capture rewinds and re-reads old ring data faster than real time. Fix in tools/patches/tinyalsa-2.0.0-pcm-state-no-appl-push.patch (sync with `SNDRV_PCM_SYNC_PTR_APPL | SNDRV_PCM_SYNC_PTR_AVAIL_MIN`) [verified 2026-12-02]. Check tinyalsa master for an existing fix before reporting (GitHub issue/PR, not a mailing list).
