@@ -7,10 +7,13 @@
 set -e
 P=/data/freedonut
 PATHS="/etc/wpa_supplicant /var/lib/bluetooth /etc/ssh /root /var/log/journal"
+# moved, not just kept: after seeding /data the rootfs copy is emptied to free
+# the (1 GiB) rootfs; regenerable apt data only (apt-get update rebuilds it)
+MOVE="/var/lib/apt/lists /var/cache/apt"
 
 mountpoint -q /data || { echo "/data not mounted; state stays on the rootfs"; exit 0; }
 mkdir -p "$P"
-for d in $PATHS; do
+for d in $PATHS $MOVE; do
 	t="$P$d"
 	if [ ! -d "$t" ]; then
 		mkdir -p "$t"
@@ -18,9 +21,10 @@ for d in $PATHS; do
 			cp -a "$d/." "$t/"
 			chmod --reference="$d" "$t"
 			chown --reference="$d" "$t"
+			case " $MOVE " in *" $d "*) find "$d" -mindepth 1 -delete ;; esac
 		fi
 	fi
 	mkdir -p "$d"
 	mountpoint -q "$d" || mount --bind "$t" "$d"
 done
-echo "persistent: $PATHS"
+echo "persistent: $PATHS; moved: $MOVE"

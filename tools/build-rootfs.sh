@@ -50,6 +50,7 @@ PKGS=(
 
 rm -rf "$ROOT"
 mmdebstrap --mode=root --variant=minbase --aptopt='APT::Install-Recommends "false"' \
+    --dpkgopt=/freedonut/rootfs/overlay/etc/dpkg/dpkg.cfg.d/01-freedonut-nodoc \
     --include="$(IFS=,; echo "${PKGS[*]}")" \
     --customize-hook='echo "root filesystem: $1"' \
     "$SUITE" "$ROOT" http://deb.debian.org/debian
