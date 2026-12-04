@@ -527,13 +527,33 @@ class Pipeline {
 	Pipeline(Canceller &c, Mode mode, bool learn, std::string state, int target, int mic_delay,
 		 Canceller4 *c4 = nullptr)
 	    : aec_(c), c4_(c4), mode_(mode), learn_(learn), state_(std::move(state)), target_(target),
-	      align_(c4 ? 0 : std::max(0, mic_delay - SpatialCanceller::D)),
-	      align_aec_(c4 ? SpatialCanceller::D : 0), hpf_(100) {
+	      align_n_(c4 ? 0 : std::max(0, mic_delay - SpatialCanceller::D)),
+	      align_aec_(c4 ? SpatialCanceller::D : 0) {
 		if (!c4 && mic_delay < SpatialCanceller::D)
 			fprintf(stderr, "donut-aec: mic delay below %d samples: spatial path misaligned\n",
 				SpatialCanceller::D);
-		if (!state_.empty() && sp_.load(state_))
-			fprintf(stderr, "donut-aec: spatial filter loaded from %s\n", state_.c_str());
+		set_targets(1);
+	}
+
+	// 1: the spatial canceller on the target mic only. 4: one per mic, each
+	// predicting its mic from the other three (echo removed per mic, by a
+	// filter that is fixed between solves, so a talker keeps its inter-mic
+	// relation), and the spatial output is their mean (a plain beamformer).
+	// Target t's state is saved in STATE (t = the target mic) or STATE.mN.
+	void set_targets(int n) {
+		sps_.clear();
+		for (int k = 0; k < n; k++) {
+			Sp s;
+			s.mic = n == 1 ? target_ : k;
+			s.path = state_.empty() || s.mic == target_ ? state_ : state_ + ".m" + std::to_string(s.mic);
+			s.sp = std::make_unique<SpatialCanceller>();
+			s.sp->set_half_life(half_life_);
+			s.align = std::make_unique<Delay>(align_n_);
+			s.hpf = std::make_unique<HighPass>(100);
+			if (!s.path.empty() && s.sp->load(s.path))
+				fprintf(stderr, "donut-aec: spatial filter for mic %d loaded from %s\n", s.mic, s.path.c_str());
+			sps_.push_back(std::move(s));
+		}
 	}
 
 	// m4: kFrame x 4 interleaved (target mic at index target); ref16 is consumed.
@@ -570,39 +590,50 @@ class Pipeline {
 			aec_.process(m0, ref16, aec_out, lin);
 			ratio = aec_.lin_ratio_db();
 		}
-		float m4r[kFrame * 4];
-		for (int i = 0; i < kFrame; i++) {
-			// target first, then the other three in order
-			m4r[i * 4] = src[i * 4 + target_];
-			for (int c = 0, k = 1; c < 4; c++)
-				if (c != target_)
-					m4r[i * 4 + k++] = src[i * 4 + c];
-		}
-
 		const bool far_now = pr > 1e-6;  // -60 dBFS
 		hang_ = far_now ? 100 : std::max(0, hang_ - 1);
 		const bool gate = learn_ && far_now && ratio < -10;
-		sp_.process(m4r, kFrame, sp_out, gate);
-		align_.run(sp_out, kFrame);
-		if (!c4_)  // the linear outputs are already high-passed (APM)
-			hpf_.run(sp_out, kFrame);
 		gated_ += gate;
-
-		sp_.reap_failed();
-		if (sp_.solved() != solves_) {  // a new filter went live
-			solves_ = sp_.solved();
-			if (!state_.empty() && (solves_ == 1 || solves_ % 30 == 0) && !sp_.save(state_))
-				fprintf(stderr, "donut-aec: cannot save %s\n", state_.c_str());
-		}
 		++blocks_;  // also counted without learning (status percentages)
-		if (learn_ && blocks_ % solve_blocks_ == 0 &&
-		    sp_.learned_frames() - solved_at_ >= solve_blocks_ / 40 &&  // a quarter of the interval learned
-		    sp_.solve_async()) {
-			solved_at_ = sp_.learned_frames();
-			if (sync_)
-				sp_.wait();  // replay: deterministic
+
+		std::fill(sp_out, sp_out + kFrame, 0.0f);
+		const float w = 1.0f / sps_.size();
+		for (Sp &t : sps_) {
+			float m4r[kFrame * 4], y[kFrame];
+			for (int i = 0; i < kFrame; i++) {
+				// target first, then the other three in order
+				m4r[i * 4] = src[i * 4 + t.mic];
+				for (int c = 0, k = 1; c < 4; c++)
+					if (c != t.mic)
+						m4r[i * 4 + k++] = src[i * 4 + c];
+			}
+			t.sp->process(m4r, kFrame, y, gate);
+			t.align->run(y, kFrame);
+			if (!c4_)  // the linear outputs are already high-passed (APM)
+				t.hpf->run(y, kFrame);
+			for (int i = 0; i < kFrame; i++) {
+				sp_out[i] += w * y[i];
+				sp4_[i * 4 + t.mic] = y[i];
+			}
+
+			t.sp->reap_failed();
+			if (t.sp->solved() != t.solves) {  // a new filter went live
+				t.solves = t.sp->solved();
+				if (!t.path.empty() && (t.solves == 1 || t.solves % 30 == 0) && !t.sp->save(t.path))
+					fprintf(stderr, "donut-aec: cannot save %s\n", t.path.c_str());
+			}
+			if (learn_ && blocks_ % solve_blocks_ == 0 &&
+			    t.sp->learned_frames() - t.solved_at >= solve_blocks_ / 40 &&  // a quarter of the interval learned
+			    t.sp->solve_async()) {
+				t.solved_at = t.sp->learned_frames();
+				if (sync_)
+					t.sp->wait();  // replay: deterministic
+			}
 		}
-		const bool want = sp_.converged() && (mode_ == kSpatial || (mode_ == kAuto && hang_ > 0));
+		bool conv = true;
+		for (Sp &t : sps_)
+			conv = conv && t.sp->converged();
+		const bool want = conv && (mode_ == kSpatial || (mode_ == kAuto && hang_ > 0));
 		for (int i = 0; i < kFrame; i++) {
 			g_ = want ? std::min(1.0f, g_ + 1.0f / 320) : std::max(0.0f, g_ - 1.0f / 320);  // 20 ms
 			out[i] = g_ * sp_out[i] + (1 - g_) * aec_out[i];
@@ -610,16 +641,24 @@ class Pipeline {
 		spatial_blocks_ += g_ > 0.5f;
 	}
 	void save() {
-		sp_.wait();
-		if (!state_.empty() && sp_.solved() > 0)
-			sp_.save(state_);
+		for (Sp &t : sps_) {
+			t.sp->wait();
+			if (!t.path.empty() && t.sp->solved() > 0)
+				t.sp->save(t.path);
+		}
 	}
 	void set_sync(bool s) { sync_ = s; }
 	// per-mic mode: what the spatial canceller works on: the linear outputs,
 	// the (delayed) mics, or the target's linear output with the other mics raw
 	enum Input { kLin, kMic, kHybrid };
 	void set_input(Input in) { input_ = in; }
-	void set_half_life(double s) { sp_.set_half_life(s); }
+	void set_half_life(double s) {
+		half_life_ = s;
+		for (Sp &t : sps_)
+			t.sp->set_half_life(s);
+	}
+	// the last block's per-mic spatial outputs (4 cancellers), 4 ch interleaved
+	const float *sp4() const { return sp4_; }
 	void set_solve_blocks(int n) { solve_blocks_ = n; }
 	// per-mic mode: the last block's AEC3 and linear outputs, 4 ch interleaved
 	const float *full4() const { return full4_; }
@@ -628,7 +667,8 @@ class Pipeline {
 	std::string status() {
 		char b[160];
 		snprintf(b, sizeof b, "spatial: %s, %ld solves, learned %.0f s in total (%.0f s now), output spatial %.0f %%",
-			 sp_.converged() ? "on" : "not yet", solves_, sp_.learned_frames() * SpatialCanceller::HOP / 16000.0,
+			 sps_[0].sp->converged() ? "on" : "not yet", sps_[0].solves,
+			 sps_[0].sp->learned_frames() * SpatialCanceller::HOP / 16000.0,
 			 gated_ / 100.0, 100.0 * spatial_blocks_ / std::max(1L, blocks_ - status_at_));
 		gated_ = spatial_blocks_ = 0;
 		status_at_ = blocks_;
@@ -641,17 +681,27 @@ class Pipeline {
 	float full4_[kFrame * 4] = {}, lin4_[kFrame * 4] = {}, mixed_[kFrame * 4] = {};
 	Input input_ = kLin;
 	int solve_blocks_ = 1000;  // 10 s
-	SpatialCanceller sp_;
+	struct Sp {
+		int mic;
+		std::string path;
+		std::unique_ptr<SpatialCanceller> sp;
+		std::unique_ptr<Delay> align;
+		std::unique_ptr<HighPass> hpf;
+		long solves = 0, solved_at = 0;
+	};
+	std::vector<Sp> sps_;
+	float sp4_[kFrame * 4] = {};
+	double half_life_ = SpatialCanceller::kHalfLife;
 	Mode mode_;
 	bool learn_;
 	std::string state_;
 	int target_;
-	Delay align_, align_aec_;
-	HighPass hpf_;
+	int align_n_;
+	Delay align_aec_;
 	int hang_ = 0;
 	bool sync_ = false;
 	float g_ = 0;
-	long blocks_ = 0, solved_at_ = 0, solves_ = 0, gated_ = 0, spatial_blocks_ = 0, status_at_ = 0;
+	long blocks_ = 0, gated_ = 0, spatial_blocks_ = 0, status_at_ = 0;
 };
 
 }  // namespace
@@ -669,6 +719,7 @@ int main(int argc, char **argv) {
 	bool output_linear = false, learn = true;
 	std::string per_mic;  // "", "apm4" or "split"
 	std::string sp_input = "lin";
+	int targets = 1;
 	double half_life = SpatialCanceller::kHalfLife;
 	int solve_blocks = 1000;
 	Pipeline::Mode mode = Pipeline::kAuto;
@@ -698,6 +749,13 @@ int main(int argc, char **argv) {
 		else if (a == "--spatial-state") state = next();
 		else if (a == "--no-learn") learn = false;
 		else if (a == "--spatial-input") sp_input = next();
+		else if (a == "--spatial-targets") {
+			targets = atoi(next());
+			if (targets != 1 && targets != 4) {
+				fprintf(stderr, "donut-aec: --spatial-targets 1|4\n");
+				return 2;
+			}
+		}
 		else if (a == "--spatial-half-life") half_life = atof(next());
 		else if (a == "--spatial-solve-blocks") solve_blocks = std::max(40, atoi(next()));
 		else if (a == "--per-mic") {
@@ -739,6 +797,8 @@ int main(int argc, char **argv) {
 			fprintf(stderr, "usage: %s [--fifo PATH] [--mic DEV] [--ref DEV] [--mic-channel N] "
 					"[--gain-db DB] [--mic-delay-ms N] [--aec3 key=value]... [--output aec|linear] "
 					"[--mode auto|aec|spatial] [--spatial-state PATH] [--no-learn] [--per-mic apm4|split] "
+				"[--spatial-targets 1|4] [--spatial-input lin|mic|hybrid] [--spatial-half-life S] "
+				"[--spatial-solve-blocks N] "
 					"[--dump DIR --dump-seconds N] [--replay DIR [--tag NAME]] [--no-aec]\n", argv[0]);
 			return 2;
 		}
@@ -766,6 +826,7 @@ int main(int argc, char **argv) {
 						  mic_delay_ms * kRate / 1000);
 
 	auto configure = [&](Pipeline &p) {
+		p.set_targets(targets);
 		p.set_input(sp_input == "mic" ? Pipeline::kMic : sp_input == "hybrid" ? Pipeline::kHybrid : Pipeline::kLin);
 		p.set_half_life(half_life);
 		p.set_solve_blocks(solve_blocks);
@@ -803,6 +864,9 @@ int main(int argc, char **argv) {
 		wa.open(replay_dir + "/aec-" + tag + ".wav");
 		wl.open(replay_dir + "/linear-" + tag + ".wav");
 		ws.open(replay_dir + "/sp-" + tag + ".wav");
+		Wav ws4;
+		if (targets == 4)
+			ws4.open(replay_dir + "/sp4-" + tag + ".wav", 4);
 		if (c4) {  // per-mic: the four linear outputs, and their plain sum (a fixed beamformer)
 			wl4.open(replay_dir + "/lin4-" + tag + ".wav", 4);
 			wb.open(replay_dir + "/bf-" + tag + ".wav");
@@ -819,6 +883,8 @@ int main(int argc, char **argv) {
 			wa.write(a, kFrame);
 			wl.write(l, kFrame);
 			ws.write(sp, kFrame);
+			if (targets == 4)
+				ws4.write(pipe.sp4(), kFrame);
 			if (c4) {
 				float b[kFrame];
 				for (int i = 0; i < kFrame; i++)
@@ -834,6 +900,7 @@ int main(int argc, char **argv) {
 		wl.close();
 		ws.close();
 		wl4.close();
+		ws4.close();
 		wb.close();
 		const double cpu = (t1.tv_sec - t0.tv_sec) + (t1.tv_nsec - t0.tv_nsec) * 1e-9;
 		printf("%s: AEC3 delay %d ms; %s; %.1f s processed in %.1f s (%.1f %% of real time, solves included)\n",
