@@ -13,7 +13,10 @@ Group=audio
 # spatial canceller also cancels the talker, and AEC3's suppressor colours it
 # (HANDOFF.md 8h: 24/78 wake words vs 13 for the spatial pipeline, 6 for the
 # full AEC3 output). No spatial learning (--mode aec --no-learn, no state).
-ExecStart=/usr/local/bin/donut-aec --output linear --mode aec --no-learn --spatial-state ""
+# +12 dB on the mics (as Fire OS's MicBoost): at the raw level a talker across
+# the room reaches the wake word model at about -60 dBFS and is missed even
+# with nothing playing (HANDOFF.md 8k).
+ExecStart=/usr/local/bin/donut-aec --gain-db 12 --output linear --mode aec --no-learn --spatial-state ""
 Restart=always
 RestartSec=2
 # 10 ms blocks from two PCMs read in lockstep: keep it ahead of everything else
