@@ -1,0 +1,11 @@
+[Unit]
+Description=Re-enumerate the USB ECM gadget if the host does not configure it at boot
+After=usb-gadget.service
+Requires=usb-gadget.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/sbin/donut-usb-watchdog
+
+[Install]
+WantedBy=multi-user.target

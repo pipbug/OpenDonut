@@ -94,7 +94,7 @@ chroot "$ROOT" systemctl enable systemd-networkd systemd-resolved systemd-timesy
     usb-gadget.service adbd.service wpa_supplicant@wlan0.service serial-getty@ttyS0.service \
     donut-wifi-mac.service donut-bt-addr.service donut-persist.service \
     donut-lva-setup.service linux-voice-assistant.service donut-buttons.service \
-    donut-wifi-watchdog.service donut-aec.service
+    donut-wifi-watchdog.service donut-usb-watchdog.service donut-aec.service
 chroot "$ROOT" systemctl disable wpa_supplicant.service 2>/dev/null || true
 ln -sf /run/systemd/resolve/stub-resolv.conf "$ROOT/etc/resolv.conf"
 # per-device identity is generated on first boot, not baked into the image
