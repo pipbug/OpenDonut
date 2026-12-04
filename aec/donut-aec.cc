@@ -594,7 +594,8 @@ class Pipeline {
 			if (!state_.empty() && (solves_ == 1 || solves_ % 30 == 0) && !sp_.save(state_))
 				fprintf(stderr, "donut-aec: cannot save %s\n", state_.c_str());
 		}
-		if (learn_ && ++blocks_ % solve_blocks_ == 0 &&
+		++blocks_;  // also counted without learning (status percentages)
+		if (learn_ && blocks_ % solve_blocks_ == 0 &&
 		    sp_.learned_frames() - solved_at_ >= solve_blocks_ / 40 &&  // a quarter of the interval learned
 		    sp_.solve_async()) {
 			solved_at_ = sp_.learned_frames();
