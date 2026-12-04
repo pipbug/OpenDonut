@@ -8,7 +8,7 @@
 //        beams at +90 and +180 deg (neighbours excluded, so a talker in the
 //        target beam barely reaches them): removes what the AEC left of the
 //        device's own sound, and noise, from the target beam
-//   GBM  pick the group of 3 adjacent beams with the best SNR (hold and
+//   GBM  pick the group of 3 adjacent beams the active source is in (hold and
 //        margin against flapping); output its centre beam
 //
 // No residual-echo suppressor: Fire OS's ASR path has none either, and on
@@ -117,7 +117,7 @@ class Afe {
 	std::vector<std::vector<cf>> ybuf_[kBeams];    // beam outputs, last `taps` frames (ring)
 	std::vector<std::vector<cf>> g_[kBeams][2];    // ARA filters [ref][tap][bin]
 	int pos_ = 0;
-	double pf_[kBeams] = {}, pn_[kBeams];
+	double pf_[kBeams] = {}, pn_[kBeams], share_[kBeams] = {1, 1, 1, 1, 1, 1, 1, 1};
 	bool init_ = false;
 	int grp_ = 0, hold_ = 0;
 	bool adapt_ = true, select_ = true;
@@ -269,29 +269,42 @@ class Afe {
 					}
 			}
 		}
-		// beam-group selection on 500..4500 Hz power: fast level over a slow
-		// floor (follows drops, rises ~1 dB/s)
+		// beam-group selection. Per beam, 500..4500 Hz power of the fixed beam
+		// (before ARA) and a slow floor (follows drops, rises ~1 dB/s). On
+		// frames where some beam is >= 6 dB over its floor and the block may
+		// hold a talker (select_), each beam scores its share of the power
+		// across all beams (loudness cancels: this is the direction of the
+		// active source), smoothed over ~0.3 s; the group of 3 adjacent beams
+		// with the highest score wins, with hold and margin against flapping.
+		double pw[kBeams], tot = 0;
+		bool active = false;
 		for (int b = 0; b < kBeams; b++) {
-			double pw = 0;
+			const std::vector<cf> &y = ybuf_[b][pos_];
+			pw[b] = 0;
 			for (int k = 8; k <= 72; k++)
-				pw += std::norm(E[b][k]);
-			pf_[b] = init_ ? 0.75 * pf_[b] + 0.25 * pw : pw;
+				pw[b] += std::norm(y[k]);
+			tot += pw[b];
+			pf_[b] = init_ ? 0.75 * pf_[b] + 0.25 * pw[b] : pw[b];
 			if (!init_)
-				pn_[b] = pw + 1e-12;
+				pn_[b] = pw[b] + 1e-12;
 			pn_[b] = pf_[b] < pn_[b] ? pf_[b] + 1e-12 : pn_[b] * 1.0018;
+			active = active || pf_[b] > 4 * pn_[b];
 		}
 		init_ = true;
+		if (active && select_ && tot > 0)
+			for (int b = 0; b < kBeams; b++)
+				share_[b] = 0.97 * share_[b] + 0.03 * pw[b] / tot;
 		auto score = [&](int g) {
 			double s = 0;
 			for (int j = 0; j < 3; j++)
-				s += pf_[(g + j) % kBeams] / pn_[(g + j) % kBeams];
+				s += share_[(g + j) % kBeams];
 			return s;
 		};
 		int best = grp_;
 		for (int g = 0; g < kBeams; g++)
 			if (score(g) > score(best))
 				best = g;
-		if (++hold_ >= 12 && select_ && best != grp_ && score(best) > 1.26 * score(grp_)) {
+		if (++hold_ >= 12 && best != grp_ && score(best) > 1.05 * score(grp_)) {
 			grp_ = best;
 			hold_ = 0;
 		}
