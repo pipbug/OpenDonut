@@ -18,7 +18,7 @@ Works on hardware:
 | Storage | rootfs on system_b (1 GiB); state on userdata (ext4 at /data): Wi-Fi networks, BT pairings, ssh host keys, journal, mixer state, the voice satellite |
 | Access | USB networking (CDC-ECM, donut = 192.168.7.2): `adb connect 192.168.7.2:5555` (root, no auth) and ssh |
 | Voice | Linux Voice Assistant v2.0.0 with an audio-only libmpv; volume / action / mic-mute buttons and the 12-segment LED ring bridged to it |
-| Echo cancellation | donut-aec: all 4 mics and the speaker loopback read from ALSA in lockstep; a self-learning spatial canceller (mics 1-3 predict the device's sound on mic 0, distortion included) while it plays, WebRTC AEC3 otherwise; into PipeWire as "Donut microphones (echo cancelled)". Wake word over the device's own playback: 53/78 vs 8/78 on the raw mic, no false triggers (HANDOFF.md 8c/8d) |
+| Echo cancellation | donut-aec: all 4 mics and the speaker loopback read from ALSA in lockstep, WebRTC AEC3 (built from source) on mic 0, its linear-filter output into PipeWire as "Donut microphones (echo cancelled)". Wake word over the device's own playback at full amp on a 5 V supply, donut standing normally: 24/78 vs 1/78 on the raw mic, no false triggers (HANDOFF.md 8h). A spatial canceller (aec/spatial.h) is in the code but off: right side up it cancels the talker too |
 | LEDs | IS31FL3236 ring at 22 kHz PWM (mainline fix, kernel/patches/0007) |
 | CPU | 598 / 747.5 / 1001 MHz (schedutil) at the bootloader's fixed 1.15 V; no Vproc driver yet |
 

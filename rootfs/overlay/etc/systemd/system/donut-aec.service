@@ -9,7 +9,11 @@ Before=linux-voice-assistant.service
 [Service]
 User=lva
 Group=audio
-ExecStart=/usr/local/bin/donut-aec
+# AEC3's linear-filter output only: with the donut standing normally the
+# spatial canceller also cancels the talker, and AEC3's suppressor colours it
+# (HANDOFF.md 8h: 24/78 wake words vs 13 for the spatial pipeline, 6 for the
+# full AEC3 output). No spatial learning (--mode aec --no-learn, no state).
+ExecStart=/usr/local/bin/donut-aec --output linear --mode aec --no-learn --spatial-state ""
 Restart=always
 RestartSec=2
 # 10 ms blocks from two PCMs read in lockstep: keep it ahead of everything else
