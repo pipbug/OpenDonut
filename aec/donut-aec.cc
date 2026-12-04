@@ -40,6 +40,7 @@
 #include <modules/audio_processing/aec3/echo_canceller3.h>
 #include <modules/audio_processing/include/audio_processing.h>
 
+#include "afe.h"
 #include "spatial.h"
 
 #include <array>
@@ -564,6 +565,22 @@ class Pipeline {
 		pr /= kFrame;
 		const float *src = m4;  // what the spatial canceller sees
 		double ratio;
+		if (afe_) {  // per-mic AEC3 -> beams -> ARA -> beam selection
+			c4_->process(m4, ref16, full4_, lin4_);
+			for (int i = 0; i < kFrame; i++) {
+				aec_out[i] = full4_[i * 4 + target_];
+				lin[i] = lin4_[i * 4 + target_];
+			}
+			// the same echo-only test as the spatial canceller's gate, on all four mics
+			double r = 0;
+			for (int c = 0; c < 4; c++)
+				r += c4_->lin_ratio_db(c) / 4;
+			const bool echo_only = pr > 1e-6 && r < -10;
+			afe_->process(lin4_, kFrame, sp_out, learn_ && echo_only, !echo_only);
+			std::copy(sp_out, sp_out + kFrame, out);
+			++blocks_;
+			return;
+		}
 		if (c4_) {
 			float md[kFrame * 4];
 			c4_->process(m4, ref16, full4_, lin4_, md);
@@ -648,6 +665,9 @@ class Pipeline {
 		}
 	}
 	void set_sync(bool s) { sync_ = s; }
+	// the beamforming front end (aec/afe.h) on the per-mic AEC3 outputs; needs c4
+	void set_afe(const Afe::Params &p) { afe_ = std::make_unique<Afe>(p); }
+	std::string afe_status() { return afe_ ? afe_->status() : ""; }
 	// per-mic mode: what the spatial canceller works on: the linear outputs,
 	// the (delayed) mics, or the target's linear output with the other mics raw
 	enum Input { kLin, kMic, kHybrid };
@@ -678,6 +698,7 @@ class Pipeline {
       private:
 	Canceller &aec_;
 	Canceller4 *c4_;
+	std::unique_ptr<Afe> afe_;
 	float full4_[kFrame * 4] = {}, lin4_[kFrame * 4] = {}, mixed_[kFrame * 4] = {};
 	Input input_ = kLin;
 	int solve_blocks_ = 1000;  // 10 s
@@ -720,6 +741,8 @@ int main(int argc, char **argv) {
 	std::string per_mic;  // "", "apm4" or "split"
 	std::string sp_input = "lin";
 	int targets = 1;
+	bool afe = false;
+	Afe::Params afe_p;
 	double half_life = SpatialCanceller::kHalfLife;
 	int solve_blocks = 1000;
 	Pipeline::Mode mode = Pipeline::kAuto;
@@ -749,6 +772,14 @@ int main(int argc, char **argv) {
 		else if (a == "--spatial-state") state = next();
 		else if (a == "--no-learn") learn = false;
 		else if (a == "--spatial-input") sp_input = next();
+		else if (a == "--afe") afe = true;
+		else if (a == "--afe-mu") afe_p.mu = atof(next());
+		else if (a == "--afe-taps") afe_p.taps = std::max(1, atoi(next()));
+		else if (a == "--afe-loading") afe_p.loading = atof(next());
+		else if (a == "--afe-leak") afe_p.leak = atof(next());
+		else if (a == "--afe-no-ara") afe_p.ara = false;
+		else if (a == "--afe-merge") afe_p.merge = true;
+		else if (a == "--afe-beam") afe_p.fixed_beam = atoi(next()) % Afe::kBeams;
 		else if (a == "--spatial-targets") {
 			targets = atoi(next());
 			if (targets != 1 && targets != 4) {
@@ -797,6 +828,8 @@ int main(int argc, char **argv) {
 			fprintf(stderr, "usage: %s [--fifo PATH] [--mic DEV] [--ref DEV] [--mic-channel N] "
 					"[--gain-db DB] [--mic-delay-ms N] [--aec3 key=value]... [--output aec|linear] "
 					"[--mode auto|aec|spatial] [--spatial-state PATH] [--no-learn] [--per-mic apm4|split] "
+				"[--afe [--afe-mu X] [--afe-taps N] [--afe-loading X] [--afe-leak X] [--afe-no-ara] "
+				"[--afe-merge] [--afe-beam B]] "
 				"[--spatial-targets 1|4] [--spatial-input lin|mic|hybrid] [--spatial-half-life S] "
 				"[--spatial-solve-blocks N] "
 					"[--dump DIR --dump-seconds N] [--replay DIR [--tag NAME]] [--no-aec]\n", argv[0]);
@@ -819,6 +852,8 @@ int main(int argc, char **argv) {
 	// word engine and Home Assistant's own pipeline get the plain signal).
 	if (!webrtc::EchoCanceller3Config::Validate(&aec3))
 		fprintf(stderr, "donut-aec: --aec3 values were out of range and have been clamped\n");
+	if (afe && per_mic.empty())
+		per_mic = "apm4";  // the front end works on the per-mic AEC3 outputs
 	Canceller canceller(aec3, aec_on && per_mic.empty(), mic_delay_ms * kRate / 1000);
 	std::unique_ptr<Canceller4> c4;
 	if (!per_mic.empty())
@@ -827,6 +862,8 @@ int main(int argc, char **argv) {
 
 	auto configure = [&](Pipeline &p) {
 		p.set_targets(targets);
+		if (afe)
+			p.set_afe(afe_p);
 		p.set_input(sp_input == "mic" ? Pipeline::kMic : sp_input == "hybrid" ? Pipeline::kHybrid : Pipeline::kLin);
 		p.set_half_life(half_life);
 		p.set_solve_blocks(solve_blocks);
@@ -906,6 +943,8 @@ int main(int argc, char **argv) {
 		printf("%s: AEC3 delay %d ms; %s; %.1f s processed in %.1f s (%.1f %% of real time, solves included)\n",
 		       tag.c_str(), c4 ? c4->delay_ms() : canceller.stats().delay_ms.value_or(-1), pipe.status().c_str(),
 		       n / (double)kRate, cpu, 100 * cpu / (n / (double)kRate));
+		if (afe)
+			printf("%s: %s\n", tag.c_str(), pipe.afe_status().c_str());
 		return 0;
 	}
 
@@ -981,7 +1020,8 @@ int main(int argc, char **argv) {
 				fprintf(stderr, "donut-aec: last 60 s: mic %.1f dBFS, out %.1f dBFS, AEC3 delay %d ms, "
 						"restarts %lu, fifo drops %lu (10 ms frames); %s\n",
 					10 * std::log10(e_mic / 6000 + 1e-20), 10 * std::log10(e_out / 6000 + 1e-20),
-					delay, restarts, fifo.dropped(), pipe.status().c_str());
+					delay, restarts, fifo.dropped(),
+					afe ? pipe.afe_status().c_str() : pipe.status().c_str());
 				e_mic = e_out = 0;
 			}
 		}
