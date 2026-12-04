@@ -40,7 +40,8 @@ class SpatialCanceller {
 	static constexpr int N = 1024;         // learning window
 	static constexpr int F = 2048;         // FFT size (zero-padded window: linear correlation)
 	static constexpr int HOP = 640;        // learning hop (40 ms)
-	static constexpr double kHalfLife = 300.0;  // s of gated audio
+	static constexpr double kHalfLife = 300.0;  // s of gated audio (default)
+	void set_half_life(double s) { half_life_ = s; }
 
 	SpatialCanceller() : S_(kPairs, std::vector<std::complex<double>>(F / 2 + 1)) {
 		for (auto &v : ch_)
@@ -199,6 +200,7 @@ class SpatialCanceller {
 	long learned_frames() const { return frames_; }
 
       private:
+	double half_life_ = kHalfLife;
 	static constexpr int kHist = N + 8;    // ring length per channel (>= N, > L + D)
 	// cross-spectra kept: (0,c) for c = 1..3 and (c1,c2) for c1,c2 = 1..3
 	static constexpr int kPairs = 3 + 9;
@@ -219,7 +221,7 @@ class SpatialCanceller {
 			X[c] = std::move(x);
 		}
 		// (0,b) and (a,b) for a,b = 1..3: S_ab += X_a conj(X_b)
-		const double lam = std::pow(0.5, (double)HOP / 16000 / kHalfLife), w = (double)HOP / N;
+		const double lam = std::pow(0.5, (double)HOP / 16000 / half_life_), w = (double)HOP / N;
 		for (int a = 0; a < 4; a++)
 			for (int b = 1; b < 4; b++) {
 				auto &s = S_[pair(a, b)];

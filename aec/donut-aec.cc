@@ -54,6 +54,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <fcntl.h>
 #include <string>
 #include <unistd.h>
@@ -402,6 +403,89 @@ class Canceller {
 	rtc::scoped_refptr<webrtc::AudioProcessing> apm_;
 };
 
+// Per-mic AEC3: AEC3's linear filter on every mic, ahead of any spatial
+// processing (a time-varying spatial stage would otherwise change the echo
+// path AEC3 has to track). Two ways to run it:
+//   kApm4  one APM with 4-channel capture (pipeline.multi_channel_capture):
+//          one render analysis and delay estimate, a linear filter per mic,
+//          and one suppressor gain shared by all four channels
+//   kSplit four mono APMs, each with its own everything
+// process() fills full4 (AEC3 output) and lin4 (linear-filter output), both
+// interleaved, mics delayed by the mic delay like Canceller's.
+class Canceller4 {
+      public:
+	enum Impl { kApm4, kSplit };
+	Canceller4(webrtc::EchoCanceller3Config c, Impl impl, int mic_delay_samples)
+	    : impl_(impl), sc1_(kRate, 1), sc4_(kRate, kMicChannels) {
+		c.filter.export_linear_aec_output = true;
+		for (int i = 0; i < kMicChannels; i++)
+			delay_.emplace_back(mic_delay_samples);
+		for (int i = 0; i < (impl == kApm4 ? 1 : kMicChannels); i++) {
+			webrtc::AudioProcessingBuilder builder;
+			builder.SetEchoControlFactory(std::make_unique<Aec3Factory>(c));
+			apm_.push_back(builder.Create());
+			webrtc::AudioProcessing::Config cfg;
+			cfg.pipeline.multi_channel_capture = impl == kApm4;
+			cfg.echo_canceller.enabled = true;
+			cfg.echo_canceller.mobile_mode = false;
+			cfg.echo_canceller.export_linear_aec_output = true;
+			cfg.high_pass_filter.enabled = true;
+			cfg.noise_suppression.enabled = false;
+			cfg.gain_controller1.enabled = false;
+			cfg.gain_controller2.enabled = false;
+			apm_.back()->ApplyConfig(cfg);
+		}
+	}
+	// also mic4 (optional): the delayed mics, interleaved
+	void process(const float *m4, const float *ref, float *full4, float *lin4, float *mic4 = nullptr) {
+		float m[kMicChannels][kFrame], o[kMicChannels][kFrame], r[kFrame];
+		for (int c = 0; c < kMicChannels; c++) {
+			for (int i = 0; i < kFrame; i++)
+				m[c][i] = m4[i * kMicChannels + c];
+			delay_[c].run(m[c], kFrame);
+		}
+		std::array<float, kFrame> l[kMicChannels];
+		for (size_t a = 0; a < apm_.size(); a++) {
+			std::copy(ref, ref + kFrame, r);  // the APM may write the render buffer
+			float *rp[] = {r};
+			apm_[a]->ProcessReverseStream(rp, sc1_, sc1_, rp);
+			apm_[a]->set_stream_delay_ms(0);
+			if (impl_ == kApm4) {
+				const float *ip[] = {m[0], m[1], m[2], m[3]};
+				float *op[] = {o[0], o[1], o[2], o[3]};
+				apm_[a]->ProcessStream(ip, sc4_, sc4_, op);
+				apm_[a]->GetLinearAecOutput(rtc::ArrayView<std::array<float, kFrame>>(l, kMicChannels));
+			} else {
+				const float *ip[] = {m[a]};
+				float *op[] = {o[a]};
+				apm_[a]->ProcessStream(ip, sc1_, sc1_, op);
+				apm_[a]->GetLinearAecOutput(rtc::ArrayView<std::array<float, kFrame>>(&l[a], 1));
+			}
+		}
+		for (int c = 0; c < kMicChannels; c++) {
+			e_mic_[c] = e_lin_[c] = 0;
+			for (int i = 0; i < kFrame; i++) {
+				full4[i * kMicChannels + c] = o[c][i];
+				lin4[i * kMicChannels + c] = l[c][i] / 32768.0f;  // AEC3 works in the S16 range
+				e_mic_[c] += (double)m[c][i] * m[c][i];
+				if (mic4)
+					mic4[i * kMicChannels + c] = m[c][i];
+				e_lin_[c] += (double)lin4[i * kMicChannels + c] * lin4[i * kMicChannels + c];
+			}
+		}
+	}
+	// as Canceller::lin_ratio_db, for mic c
+	double lin_ratio_db(int c) const { return 10 * std::log10((e_lin_[c] + 1e-20) / (e_mic_[c] + 1e-20)); }
+	int delay_ms() { return apm_[0]->GetStatistics().delay_ms.value_or(-1); }
+
+      private:
+	Impl impl_;
+	webrtc::StreamConfig sc1_, sc4_;
+	std::vector<Delay> delay_;
+	std::vector<rtc::scoped_refptr<webrtc::AudioProcessing>> apm_;
+	double e_mic_[kMicChannels] = {}, e_lin_[kMicChannels] = {};
+};
+
 double db(const float *x, int n) {
 	double e = 0;
 	for (int i = 0; i < n; i++)
@@ -438,10 +522,14 @@ class HighPass {
 class Pipeline {
       public:
 	enum Mode { kAuto, kAec, kSpatial };
-	Pipeline(Canceller &c, Mode mode, bool learn, std::string state, int target, int mic_delay)
-	    : aec_(c), mode_(mode), learn_(learn), state_(std::move(state)), target_(target),
-	      align_(std::max(0, mic_delay - SpatialCanceller::D)), hpf_(100) {
-		if (mic_delay < SpatialCanceller::D)
+	// c4 set: per-mic AEC3 (c unused); the spatial canceller then works on the
+	// four linear outputs, and the AEC3 output is delayed by D to line up with it.
+	Pipeline(Canceller &c, Mode mode, bool learn, std::string state, int target, int mic_delay,
+		 Canceller4 *c4 = nullptr)
+	    : aec_(c), c4_(c4), mode_(mode), learn_(learn), state_(std::move(state)), target_(target),
+	      align_(c4 ? 0 : std::max(0, mic_delay - SpatialCanceller::D)),
+	      align_aec_(c4 ? SpatialCanceller::D : 0), hpf_(100) {
+		if (!c4 && mic_delay < SpatialCanceller::D)
 			fprintf(stderr, "donut-aec: mic delay below %d samples: spatial path misaligned\n",
 				SpatialCanceller::D);
 		if (!state_.empty() && sp_.load(state_))
@@ -450,27 +538,54 @@ class Pipeline {
 
 	// m4: kFrame x 4 interleaved (target mic at index target); ref16 is consumed.
 	void process(const float *m4, float *ref16, float *out, float *aec_out, float *lin, float *sp_out) {
-		float m0[kFrame], m4r[kFrame * 4];
-		for (int i = 0; i < kFrame; i++) {
-			m0[i] = m4[i * 4 + target_];
-			// target first, then the other three in order
-			m4r[i * 4] = m0[i];
-			for (int c = 0, k = 1; c < 4; c++)
-				if (c != target_)
-					m4r[i * 4 + k++] = m4[i * 4 + c];
-		}
 		double pr = 0;
 		for (int i = 0; i < kFrame; i++)
 			pr += (double)ref16[i] * ref16[i];
 		pr /= kFrame;
-		aec_.process(m0, ref16, aec_out, lin);
+		const float *src = m4;  // what the spatial canceller sees
+		double ratio;
+		if (c4_) {
+			float md[kFrame * 4];
+			c4_->process(m4, ref16, full4_, lin4_, md);
+			for (int i = 0; i < kFrame; i++) {
+				aec_out[i] = full4_[i * 4 + target_];
+				lin[i] = lin4_[i * 4 + target_];
+			}
+			align_aec_.run(aec_out, kFrame);
+			ratio = c4_->lin_ratio_db(target_);
+			src = lin4_;
+			if (input_ != kLin) {  // raw (delayed) mics as the spatial references
+				for (int i = 0; i < kFrame; i++)
+					for (int c = 0; c < 4; c++)
+						if (input_ == kMic || c != target_)
+							mixed_[i * 4 + c] = md[i * 4 + c];
+						else
+							mixed_[i * 4 + c] = lin4_[i * 4 + c];
+				src = mixed_;
+			}
+		} else {
+			float m0[kFrame];
+			for (int i = 0; i < kFrame; i++)
+				m0[i] = m4[i * 4 + target_];
+			aec_.process(m0, ref16, aec_out, lin);
+			ratio = aec_.lin_ratio_db();
+		}
+		float m4r[kFrame * 4];
+		for (int i = 0; i < kFrame; i++) {
+			// target first, then the other three in order
+			m4r[i * 4] = src[i * 4 + target_];
+			for (int c = 0, k = 1; c < 4; c++)
+				if (c != target_)
+					m4r[i * 4 + k++] = src[i * 4 + c];
+		}
 
 		const bool far_now = pr > 1e-6;  // -60 dBFS
 		hang_ = far_now ? 100 : std::max(0, hang_ - 1);
-		const bool gate = learn_ && far_now && aec_.lin_ratio_db() < -10;
+		const bool gate = learn_ && far_now && ratio < -10;
 		sp_.process(m4r, kFrame, sp_out, gate);
 		align_.run(sp_out, kFrame);
-		hpf_.run(sp_out, kFrame);
+		if (!c4_)  // the linear outputs are already high-passed (APM)
+			hpf_.run(sp_out, kFrame);
 		gated_ += gate;
 
 		sp_.reap_failed();
@@ -479,7 +594,8 @@ class Pipeline {
 			if (!state_.empty() && (solves_ == 1 || solves_ % 30 == 0) && !sp_.save(state_))
 				fprintf(stderr, "donut-aec: cannot save %s\n", state_.c_str());
 		}
-		if (learn_ && ++blocks_ % 1000 == 0 && sp_.learned_frames() - solved_at_ >= 25 &&  // 10 s
+		if (learn_ && ++blocks_ % solve_blocks_ == 0 &&
+		    sp_.learned_frames() - solved_at_ >= solve_blocks_ / 40 &&  // a quarter of the interval learned
 		    sp_.solve_async()) {
 			solved_at_ = sp_.learned_frames();
 			if (sync_)
@@ -498,6 +614,15 @@ class Pipeline {
 			sp_.save(state_);
 	}
 	void set_sync(bool s) { sync_ = s; }
+	// per-mic mode: what the spatial canceller works on: the linear outputs,
+	// the (delayed) mics, or the target's linear output with the other mics raw
+	enum Input { kLin, kMic, kHybrid };
+	void set_input(Input in) { input_ = in; }
+	void set_half_life(double s) { sp_.set_half_life(s); }
+	void set_solve_blocks(int n) { solve_blocks_ = n; }
+	// per-mic mode: the last block's AEC3 and linear outputs, 4 ch interleaved
+	const float *full4() const { return full4_; }
+	const float *lin4() const { return lin4_; }
 	// status since the last call
 	std::string status() {
 		char b[160];
@@ -511,12 +636,16 @@ class Pipeline {
 
       private:
 	Canceller &aec_;
+	Canceller4 *c4_;
+	float full4_[kFrame * 4] = {}, lin4_[kFrame * 4] = {}, mixed_[kFrame * 4] = {};
+	Input input_ = kLin;
+	int solve_blocks_ = 1000;  // 10 s
 	SpatialCanceller sp_;
 	Mode mode_;
 	bool learn_;
 	std::string state_;
 	int target_;
-	Delay align_;
+	Delay align_, align_aec_;
 	HighPass hpf_;
 	int hang_ = 0;
 	bool sync_ = false;
@@ -537,6 +666,10 @@ int main(int argc, char **argv) {
 	int mic_delay_ms = 10;
 	std::string replay_dir, tag = "replay";
 	bool output_linear = false, learn = true;
+	std::string per_mic;  // "", "apm4" or "split"
+	std::string sp_input = "lin";
+	double half_life = SpatialCanceller::kHalfLife;
+	int solve_blocks = 1000;
 	Pipeline::Mode mode = Pipeline::kAuto;
 	std::string state = "/data/freedonut/lva/aec-spatial.bin";
 	webrtc::EchoCanceller3Config aec3;
@@ -563,6 +696,16 @@ int main(int argc, char **argv) {
 		else if (a == "--tag") tag = next();
 		else if (a == "--spatial-state") state = next();
 		else if (a == "--no-learn") learn = false;
+		else if (a == "--spatial-input") sp_input = next();
+		else if (a == "--spatial-half-life") half_life = atof(next());
+		else if (a == "--spatial-solve-blocks") solve_blocks = std::max(40, atoi(next()));
+		else if (a == "--per-mic") {
+			per_mic = next();
+			if (per_mic != "apm4" && per_mic != "split") {
+				fprintf(stderr, "donut-aec: --per-mic apm4|split\n");
+				return 2;
+			}
+		}
 		else if (a == "--mode") {
 			std::string o = next();
 			if (o == "auto") mode = Pipeline::kAuto;
@@ -594,7 +737,7 @@ int main(int argc, char **argv) {
 		} else {
 			fprintf(stderr, "usage: %s [--fifo PATH] [--mic DEV] [--ref DEV] [--mic-channel N] "
 					"[--gain-db DB] [--mic-delay-ms N] [--aec3 key=value]... [--output aec|linear] "
-					"[--mode auto|aec|spatial] [--spatial-state PATH] [--no-learn] "
+					"[--mode auto|aec|spatial] [--spatial-state PATH] [--no-learn] [--per-mic apm4|split] "
 					"[--dump DIR --dump-seconds N] [--replay DIR [--tag NAME]] [--no-aec]\n", argv[0]);
 			return 2;
 		}
@@ -615,7 +758,21 @@ int main(int argc, char **argv) {
 	// word engine and Home Assistant's own pipeline get the plain signal).
 	if (!webrtc::EchoCanceller3Config::Validate(&aec3))
 		fprintf(stderr, "donut-aec: --aec3 values were out of range and have been clamped\n");
-	Canceller canceller(aec3, aec_on, mic_delay_ms * kRate / 1000);
+	Canceller canceller(aec3, aec_on && per_mic.empty(), mic_delay_ms * kRate / 1000);
+	std::unique_ptr<Canceller4> c4;
+	if (!per_mic.empty())
+		c4 = std::make_unique<Canceller4>(aec3, per_mic == "apm4" ? Canceller4::kApm4 : Canceller4::kSplit,
+						  mic_delay_ms * kRate / 1000);
+
+	auto configure = [&](Pipeline &p) {
+		p.set_input(sp_input == "mic" ? Pipeline::kMic : sp_input == "hybrid" ? Pipeline::kHybrid : Pipeline::kLin);
+		p.set_half_life(half_life);
+		p.set_solve_blocks(solve_blocks);
+	};
+	if (sp_input != "lin" && sp_input != "mic" && sp_input != "hybrid") {
+		fprintf(stderr, "donut-aec: --spatial-input lin|mic|hybrid\n");
+		return 2;
+	}
 
 	if (!replay_dir.empty()) {
 		// mic4.wav (4 channels) when the dump has it, else mic.wav (target only: AEC3 alone)
@@ -631,15 +788,26 @@ int main(int argc, char **argv) {
 			fprintf(stderr, "donut-aec: replay needs 1 or 4 mic channels\n");
 			return 1;
 		}
+		if (c4 && ch != 4) {
+			fprintf(stderr, "donut-aec: --per-mic needs mic4.wav\n");
+			return 1;
+		}
 		Pipeline pipe(canceller, ch == 4 ? mode : Pipeline::kAec, learn && ch == 4, state, ch == 4 ? mic_channel : 0,
-			      mic_delay_ms * kRate / 1000);
+			      mic_delay_ms * kRate / 1000, c4.get());
+		configure(pipe);
 		pipe.set_sync(true);
 		size_t n = std::min(m.size() / ch, r.size()) / kFrame * kFrame;
-		Wav wo, wa, wl, ws;
+		Wav wo, wa, wl, ws, wl4, wb;
 		wo.open(replay_dir + "/out-" + tag + ".wav");
 		wa.open(replay_dir + "/aec-" + tag + ".wav");
 		wl.open(replay_dir + "/linear-" + tag + ".wav");
 		ws.open(replay_dir + "/sp-" + tag + ".wav");
+		if (c4) {  // per-mic: the four linear outputs, and their plain sum (a fixed beamformer)
+			wl4.open(replay_dir + "/lin4-" + tag + ".wav", 4);
+			wb.open(replay_dir + "/bf-" + tag + ".wav");
+		}
+		timespec t0, t1;
+		clock_gettime(CLOCK_MONOTONIC, &t0);
 		for (size_t f = 0; f < n; f += kFrame) {
 			float m4[kFrame * 4] = {}, o[kFrame], a[kFrame], l[kFrame], sp[kFrame];
 			for (int i = 0; i < kFrame; i++)
@@ -650,13 +818,26 @@ int main(int argc, char **argv) {
 			wa.write(a, kFrame);
 			wl.write(l, kFrame);
 			ws.write(sp, kFrame);
+			if (c4) {
+				float b[kFrame];
+				for (int i = 0; i < kFrame; i++)
+					b[i] = 0.25f * (pipe.lin4()[i * 4] + pipe.lin4()[i * 4 + 1] + pipe.lin4()[i * 4 + 2] +
+							pipe.lin4()[i * 4 + 3]);
+				wl4.write(pipe.lin4(), kFrame);
+				wb.write(b, kFrame);
+			}
 		}
+		clock_gettime(CLOCK_MONOTONIC, &t1);
 		wo.close();
 		wa.close();
 		wl.close();
 		ws.close();
-		printf("%s: AEC3 delay %d ms; %s\n", tag.c_str(), canceller.stats().delay_ms.value_or(-1),
-		       pipe.status().c_str());
+		wl4.close();
+		wb.close();
+		const double cpu = (t1.tv_sec - t0.tv_sec) + (t1.tv_nsec - t0.tv_nsec) * 1e-9;
+		printf("%s: AEC3 delay %d ms; %s; %.1f s processed in %.1f s (%.1f %% of real time, solves included)\n",
+		       tag.c_str(), c4 ? c4->delay_ms() : canceller.stats().delay_ms.value_or(-1), pipe.status().c_str(),
+		       n / (double)kRate, cpu, 100 * cpu / (n / (double)kRate));
 		return 0;
 	}
 
@@ -669,7 +850,8 @@ int main(int argc, char **argv) {
 		lin[kFrame], sp[kFrame];
 	Decimator3 dec;
 	Fifo fifo(fifo_path);
-	Pipeline pipe(canceller, mode, learn, state, mic_channel, mic_delay_ms * kRate / 1000);
+	Pipeline pipe(canceller, mode, learn, state, mic_channel, mic_delay_ms * kRate / 1000, c4.get());
+	configure(pipe);
 
 	Wav dmic, dref, dout, dlin;
 	long dump_left = 0;
@@ -727,11 +909,11 @@ int main(int argc, char **argv) {
 			e_mic += std::pow(10, db(m0, kFrame) / 10);
 			e_out += std::pow(10, db(out, kFrame) / 10);
 			if (++frames % 6000 == 0) {  // every minute
-				webrtc::AudioProcessingStats st = canceller.stats();
+				const int delay = c4 ? c4->delay_ms() : canceller.stats().delay_ms.value_or(-1);
 				fprintf(stderr, "donut-aec: last 60 s: mic %.1f dBFS, out %.1f dBFS, AEC3 delay %d ms, "
 						"restarts %lu, fifo drops %lu (10 ms frames); %s\n",
 					10 * std::log10(e_mic / 6000 + 1e-20), 10 * std::log10(e_out / 6000 + 1e-20),
-					st.delay_ms.value_or(-1), restarts, fifo.dropped(), pipe.status().c_str());
+					delay, restarts, fifo.dropped(), pipe.status().c_str());
 				e_mic = e_out = 0;
 			}
 		}
