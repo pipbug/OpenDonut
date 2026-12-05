@@ -98,6 +98,8 @@ install -D -m 0755 "$OUT/donut-aec" "$ROOT/usr/local/bin/donut-aec"
 # (70-opendonut-speaker.conf); its EQ comes from your own Fire OS backup
 # (tools/extract-speaker-eq.sh), and without it the chain runs without EQ
 install -D -m 0644 "$OUT/opendonut-speaker.so" "$ROOT/usr/local/lib/opendonut/opendonut-speaker.so"
+# OpenDonut's own sound effects (sounds/, the defaults; /data/opendonut/sounds overrides them)
+install -D -m 0644 -t "$ROOT/usr/local/share/opendonut/sounds" /opendonut/sounds/*
 if ls "$OUT"/speaker-eq/EQ_*.cfg >/dev/null 2>&1; then
     install -D -m 0644 -t "$ROOT/usr/local/share/opendonut/speaker" "$OUT"/speaker-eq/EQ_*.cfg
 else

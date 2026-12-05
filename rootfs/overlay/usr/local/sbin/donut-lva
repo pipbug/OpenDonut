@@ -23,13 +23,16 @@ if ! pactl list short sinks 2>/dev/null | grep -q "	$OUT	"; then
 	OUT=alsa_output.platform-sound.pro-output-0
 fi
 
-# replacement sounds: <data>/sounds/<name>.<ext> (any format mpv plays), each
-# one optional; a name without a file keeps LVA's own sound. Names = LVA's
-# --<name>-sound options, plus volume-step / volume-limit (lva-patches/0002).
-SOUNDS=$(dirname "$HOME_LVA")/sounds
+# sound effects: <name>.<ext> (any format mpv plays) from <data>/sounds (your
+# own, on userdata), else from the image's set (the repo's sounds/), else LVA's
+# own. Names = LVA's --<name>-sound options, plus volume-step / volume-limit
+# (lva-patches/0002).
+SOUNDS="$(dirname "$HOME_LVA")/sounds /usr/local/share/opendonut/sounds"
 sound() {
-	for f in "$SOUNDS/$1".*; do
-		if [ -f "$f" ]; then echo "$f"; return 0; fi
+	for d in $SOUNDS; do
+		for f in "$d/$1".*; do
+			if [ -f "$f" ]; then echo "$f"; return 0; fi
+		done
 	done
 	return 0
 }
