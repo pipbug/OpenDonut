@@ -1,6 +1,6 @@
 # OpenDonut
 
-Mainline Linux on the Amazon Echo Dot 3rd gen (2018, D9N29T, "donut", MediaTek MT8516), running a local Home Assistant voice satellite. No Fire OS, no Amazon kernel, no cloud. (Called NuEcho, then FreeDonut, until December 2026.)
+Mainline Linux on the Amazon Echo Dot 3rd gen (2018, D9N29T, "donut", MediaTek MT8516), running a local Home Assistant voice satellite. No Fire OS, no Amazon kernel, no cloud.
 
 Kernel 7.3.7 with a handful of patches, Debian 13 (trixie) arm64 userspace, [Linux Voice Assistant](https://github.com/OHF-Voice/linux-voice-assistant) speaking the ESPHome protocol to Home Assistant.
 
