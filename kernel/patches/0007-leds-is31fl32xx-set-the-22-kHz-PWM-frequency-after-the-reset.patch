@@ -1,4 +1,4 @@
-From: FreeDonut <noreply@example.invalid>
+From: OpenDonut <noreply@example.invalid>
 Subject: [PATCH] leds: is31fl32xx: set the 22 kHz PWM frequency after the reset
 
 probe() runs is31fl32xx_parse_dt(), which writes the output frequency

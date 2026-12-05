@@ -1,11 +1,11 @@
 # Upstream candidates
 
-Fixes and drivers from FreeDonut bring-up that belong in mainline Linux. Kernel
+Fixes and drivers from OpenDonut bring-up that belong in mainline Linux. Kernel
 submissions go to the mailing lists as patch series (`git format-patch` +
 `git send-email`, recipients from `scripts/get_maintainer.pl`), not as GitHub
 PRs. Before sending: rebase onto the current maintainer tree (clk-next /
 asoc for-next), run `scripts/checkpatch.pl --strict`, replace the placeholder
-`From: FreeDonut` line with a real author and add `Signed-off-by` (DCO).
+`From: OpenDonut` line with a real author and add `Signed-off-by` (DCO).
 
 Status: **ready** = small, self-contained, verified on hardware; **needs work**
 = verified but not in submittable shape; **idea** = not yet done.

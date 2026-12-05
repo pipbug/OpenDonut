@@ -17,7 +17,7 @@ REPO=$(cd "$(dirname "$0")/.." && pwd)
 
 if [[ "${1:-}" != "--inside" ]]; then
     mkdir -p "$REPO/out/aec-src"
-    exec docker run --rm -t -v "$REPO":/freedonut debian:trixie /freedonut/tools/build-aec.sh --inside
+    exec docker run --rm -t -v "$REPO":/opendonut debian:trixie /opendonut/tools/build-aec.sh --inside
 fi
 
 export DEBIAN_FRONTEND=noninteractive
@@ -25,7 +25,7 @@ apt-get update -qq
 apt-get install -y -qq --no-install-recommends g++ pkg-config meson ninja-build wget ca-certificates \
     xz-utils libasound2-dev libabsl-dev >/dev/null
 
-S=/freedonut/out/aec-src
+S=/opendonut/out/aec-src
 cd "$S"
 [[ -f webrtc-audio-processing-$WAP.tar.xz ]] ||
     wget -q https://freedesktop.org/software/pulseaudio/webrtc-audio-processing/webrtc-audio-processing-$WAP.tar.xz
@@ -40,7 +40,7 @@ ninja -C b install >/tmp/ninja.log 2>&1 || { grep -E "error|FAILED" /tmp/ninja.l
 
 # donut-aec uses AEC3's internal header (modules/audio_processing/aec3/), so it
 # compiles against the source tree with the library's own platform defines.
-cd /freedonut
+cd /opendonut
 g++ -O2 -Wall -Wextra -Wno-unused-parameter -std=c++17 \
     -DWEBRTC_LINUX -DWEBRTC_THREAD_RR -DWEBRTC_POSIX -DWEBRTC_ARCH_ARM64 -DWEBRTC_HAS_NEON -DWEBRTC_APM_DEBUG_DUMP=0 \
     -I$W/webrtc-audio-processing-$WAP/webrtc -I$W/webrtc-audio-processing-$WAP \

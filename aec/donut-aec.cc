@@ -5,7 +5,7 @@
 // stereo @ 48 kHz, a bit-exact copy of what goes to the TAS2770) straight from
 // ALSA in one thread, and writes one cleaned channel (F32LE mono @ 16 kHz)
 // into a FIFO that PipeWire exposes as a source (module-pipe-tunnel, see
-// rootfs/overlay/etc/pipewire/pipewire.conf.d/60-freedonut-aec.conf).
+// rootfs/overlay/etc/pipewire/pipewire.conf.d/60-opendonut-aec.conf).
 //
 // Front ends (--frontend):
 //   afe   (default) all four mics, after Fire OS's ASR path (aec/afe.h):
@@ -482,7 +482,7 @@ class Aec3FrontEnd : public FrontEnd {
 }  // namespace
 
 int main(int argc, char **argv) {
-	std::string fifo_path = "/run/user/988/freedonut-aec.fifo";
+	std::string fifo_path = "/run/user/988/opendonut-aec.fifo";
 	const char *mic_dev = "hw:0,1", *ref_dev = "hw:0,2";
 	std::string frontend = "afe";
 	int mic_channel = 0;

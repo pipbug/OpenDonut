@@ -1,5 +1,5 @@
 [Unit]
-Description=Bind-mount persistent state from userdata (/data/freedonut)
+Description=Bind-mount persistent state from userdata (/data/opendonut)
 DefaultDependencies=no
 RequiresMountsFor=/data
 Before=local-fs.target systemd-journal-flush.service ssh-hostkeys.service ssh.service bluetooth.service wpa_supplicant@wlan0.service alsa-restore.service alsa-state.service

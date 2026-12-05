@@ -26,7 +26,7 @@ index 8d307d0..b542651 100644
 -	aucDebugModule[DBG_TX_IDX] &= ~(DBG_CLASS_EVENT | DBG_CLASS_INFO);
 -	aucDebugModule[DBG_RX_IDX] &= ~(DBG_CLASS_EVENT | DBG_CLASS_INFO);
 -	aucDebugModule[DBG_REQ_IDX] &= ~(DBG_CLASS_EVENT | DBG_CLASS_INFO);
-+	/* FreeDonut: errors and warnings only (info dumps the whole config, MAC
++	/* OpenDonut: errors and warnings only (info dumps the whole config, MAC
 +	 * included, on every probe) */
 +	for (i = 0; i < DBG_MODULE_NUM; i++)
 +		aucDebugModule[i] = DBG_CLASS_ERROR | DBG_CLASS_WARN;

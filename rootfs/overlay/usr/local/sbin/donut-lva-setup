@@ -4,24 +4,22 @@
 #   - audio-only libmpv bundle (shipped in the image) -> $FD/mpv
 #   - Linux Voice Assistant v2.0.0 (pinned commit), editable venv -> $FD/lva
 # Does nothing when both are present. FD can be pointed elsewhere for a test
-# install (FD=/data/freedonut-test donut-lva-setup); the default is the real one.
+# install (FD=/data/opendonut-test donut-lva-setup); the default is the real one.
 set -eu
-FD=${FD:-/data/freedonut}
+FD=${FD:-/data/opendonut}
 LVA_REPO=https://github.com/OHF-Voice/linux-voice-assistant.git
 LVA_TAG=v2.0.0
 LVA_COMMIT=989c61ff5f80ee4edd7c017c29708a521d4e8e9c
-BUNDLE=/usr/local/share/freedonut/libmpv-bundle.tar.gz
+BUNDLE=/usr/local/share/opendonut/libmpv-bundle.tar.gz
 
 mountpoint -q /data || { echo "/data not mounted; nothing to set up"; exit 0; }
 
-# --- libmpv (bundle paths are absolute under /data/freedonut/mpv) ---
+# --- libmpv (the bundle holds ./data/<project>/mpv/...; bundles built before
+# the rename say freedonut, so map whatever donut directory it has onto $FD) ---
 if [ ! -e "$FD/mpv/lib/aarch64-linux-gnu/libmpv.so.2" ]; then
 	mkdir -p "$FD"
-	if [ "$FD" = /data/freedonut ]; then
-		tar xzf "$BUNDLE" -C /
-	else
-		tar xzf "$BUNDLE" -C "$FD/.." --transform "s|^\./data/freedonut|./$(basename "$FD")|"
-	fi
+	tar xzf "$BUNDLE" -C "$(dirname "$FD")" --transform "s|^\./data/[a-z]*donut|./$(basename "$FD")|"
+	rmdir "$(dirname "$FD")/data" 2>/dev/null || true  # the bundle's bare ./data entry
 	ldconfig
 	echo "libmpv bundle installed"
 fi

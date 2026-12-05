@@ -1,7 +1,7 @@
 [Unit]
 Description=Microphone front end (donut-aec: 4 mics + speaker loopback from ALSA -> echo cancellation + beamforming -> PipeWire)
 # The FIFO lives in lva's runtime dir and is created by lva's PipeWire
-# (pipewire.conf.d/60-freedonut-aec.conf); donut-aec retries until it exists.
+# (pipewire.conf.d/60-opendonut-aec.conf); donut-aec retries until it exists.
 After=sound.target user@988.service
 Wants=user@988.service
 Before=linux-voice-assistant.service

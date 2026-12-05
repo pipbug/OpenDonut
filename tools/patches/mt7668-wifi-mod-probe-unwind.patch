@@ -5,7 +5,7 @@ diff -ru a/os/linux/gl_init.c b/os/linux/gl_init.c
  /* MODULE_LICENSE("MTK Propietary"); */
  MODULE_LICENSE("Dual BSD/GPL");
  
-+/* FreeDonut: make the next N probes fail at the buffer-bin step, to test the
++/* OpenDonut: make the next N probes fail at the buffer-bin step, to test the
 + * probe unwind and a rebind without waiting for the real (rare) failure. */
 +static unsigned int test_fail_probe;
 +module_param(test_fail_probe, uint, 0644);
@@ -19,7 +19,7 @@ diff -ru a/os/linux/gl_init.c b/os/linux/gl_init.c
  */
  /*----------------------------------------------------------------------------*/
 +/*
-+ * FreeDonut: undo a probe that failed before wlanNetRegister(). wlanRemove()
++ * OpenDonut: undo a probe that failed before wlanNetRegister(). wlanRemove()
 + * cannot: it returns at once while u4WlanDevNum is 0, so the threads, the
 + * started adapter and the IRQ used to outlive the failed probe (a rebind then
 + * could not work and rmmod oopsed). Same order as wlanRemove(), without the

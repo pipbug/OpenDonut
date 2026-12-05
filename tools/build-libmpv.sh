@@ -3,9 +3,9 @@
 # python-mpv). Debian's libmpv2 pulls FFmpeg with every codec plus the Mesa GPU
 # stack (~200 MB, more than the 1 GiB rootfs has); this builds a minimal FFmpeg
 # (audio decoders, HTTP(S)/HLS, no video, no devices) and libmpv without any
-# video output, installed under /data/freedonut/mpv on the device.
+# video output, installed under /data/opendonut/mpv on the device.
 #
-#   tools/build-libmpv.sh      -> out/libmpv-bundle.tar.gz (prefix /data/freedonut/mpv)
+#   tools/build-libmpv.sh      -> out/libmpv-bundle.tar.gz (prefix /data/opendonut/mpv)
 #
 # Built in debian:trixie (arm64, same as the rootfs) so it links against the
 # device's own libraries. Runtime packages on the device: libass9, libplacebo349
@@ -16,12 +16,12 @@ FFMPEG=7.1.1
 FFMPEG_SHA=733984395e0dbbe5c046abda2dc49a5544e7e0e1e2366bba849222ae9e3a03b1
 MPV=0.40.0
 MPV_SHA=10a0f4654f62140a6dd4d380dcf0bbdbdcf6e697556863dc499c296182f081a3
-PREFIX=/data/freedonut/mpv
+PREFIX=/data/opendonut/mpv
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 
 if [[ "${1:-}" != "--inside" ]]; then
     mkdir -p "$REPO/out/libmpv"
-    exec docker run --rm -t -v "$REPO":/freedonut debian:trixie /freedonut/tools/build-libmpv.sh --inside
+    exec docker run --rm -t -v "$REPO":/opendonut debian:trixie /opendonut/tools/build-libmpv.sh --inside
 fi
 
 export DEBIAN_FRONTEND=noninteractive
@@ -30,7 +30,7 @@ apt-get install -y -qq --no-install-recommends build-essential meson ninja-build
     python3 wget ca-certificates xz-utils libpulse-dev libssl-dev zlib1g-dev \
     libass-dev libplacebo-dev >/dev/null
 
-S=/freedonut/out/libmpv
+S=/opendonut/out/libmpv
 cd "$S"
 [[ -f ffmpeg-$FFMPEG.tar.xz ]] || wget -q https://ffmpeg.org/releases/ffmpeg-$FFMPEG.tar.xz
 [[ -f mpv-$MPV.tar.gz ]] || wget -q -O mpv-$MPV.tar.gz https://github.com/mpv-player/mpv/archive/refs/tags/v$MPV.tar.gz
@@ -76,6 +76,6 @@ DESTDIR=$STAGE ninja -C b install >/dev/null
 cd $STAGE$PREFIX
 rm -rf include share lib/pkgconfig
 find lib -name '*.so*' -type f -exec strip --strip-unneeded {} +
-tar czf /freedonut/out/libmpv-bundle.tar.gz -C $STAGE .
+tar czf /opendonut/out/libmpv-bundle.tar.gz -C $STAGE .
 echo "bundle: $(du -sh $STAGE$PREFIX | cut -f1) under $PREFIX"
 ls -l $STAGE$PREFIX/lib/ | awk '{print $5, $9}'

@@ -1,4 +1,4 @@
-# Paths relative to the kernel tree, with this repo symlinked in as donut/ (ln -s /path/to/freedonut donut).
+# Paths relative to the kernel tree, with this repo symlinked in as donut/ (ln -s /path/to/opendonut donut).
 dir /dev 0755 0 0
 nod /dev/console 0600 0 0 c 5 1
 dir /bin 0755 0 0

@@ -16,7 +16,7 @@ IFACE=${IFACE:-wlan0}
 DEADLINE=${DEADLINE:-60}		# seconds of uptime to wait for the interface
 FUNC=${FUNC:-mmc1:0001:1}		# MT7668 Wi-Fi SDIO function (BT is :2)
 DRV=/sys/bus/sdio/drivers/wlan
-MARK=/data/freedonut/wifi-watchdog-rebooted
+MARK=/data/opendonut/wifi-watchdog-rebooted
 
 uptime_s() { cut -d. -f1 /proc/uptime; }
 

@@ -1,4 +1,4 @@
-From: FreeDonut <noreply@example.invalid>
+From: OpenDonut <noreply@example.invalid>
 Subject: [PATCH] mt7668-wifi-mod: build against Linux 7.3
 
 MediaTek's MT7668 SDIO Wi-Fi driver (coral mt7668-wifi-mod, last kernel
@@ -112,7 +112,7 @@ index 71f56ce..d2c0038 100644
  #endif
  
 -		*cookie = prGlueInfo->u8Cookie++;
-+		/* FreeDonut: cfg80211 (6.x+) allocates *cookie */
++		/* OpenDonut: cfg80211 (6.x+) allocates *cookie */
  
  		prMsgChnlReq = cnmMemAlloc(prGlueInfo->prAdapter, RAM_TYPE_MSG, sizeof(MSG_REMAIN_ON_CHANNEL_T));
  
@@ -121,7 +121,7 @@ index 71f56ce..d2c0038 100644
  		ASSERT(prGlueInfo);
  
 -		*cookie = prGlueInfo->u8Cookie++;
-+		/* FreeDonut: cfg80211 (6.x+) allocates *cookie */
++		/* OpenDonut: cfg80211 (6.x+) allocates *cookie */
  
  		/* Channel & Channel Type & Wait time are ignored. */
  		prMsgTxReq = cnmMemAlloc(prGlueInfo->prAdapter, RAM_TYPE_MSG, sizeof(MSG_MGMT_TX_REQUEST_T));
@@ -130,7 +130,7 @@ index 71f56ce..d2c0038 100644
  		ASSERT(prGlueInfo);
  
 -		*cookie = prGlueInfo->u8Cookie++;
-+		/* FreeDonut: cfg80211 (6.x+) allocates *cookie */
++		/* OpenDonut: cfg80211 (6.x+) allocates *cookie */
  
  		/* Channel & Channel Type & Wait time are ignored. */
  		prMsgTxReq = cnmMemAlloc(prGlueInfo->prAdapter, RAM_TYPE_MSG, sizeof(MSG_MGMT_TX_REQUEST_T));
@@ -269,7 +269,7 @@ index eb6cb59..8d307d0 100644
  
 +#if KERNEL_VERSION(6, 0, 0) <= CFG80211_VERSION_CODE
 +/*
-+ * FreeDonut: cfg80211 ops moved to wireless_dev, gained link_id (MLO) and since
++ * OpenDonut: cfg80211 ops moved to wireless_dev, gained link_id (MLO) and since
 + * 6.x receive the cookie from cfg80211. Thin wrappers keep the vendor
 + * functions as they are; this is a single-link STA, so link_id is ignored.
 + */
@@ -609,7 +609,7 @@ index 8806226..f1080d3 100644
  {
 -	if (unlikely(tracing_mark_write_addr == 0))
 -		kallsyms_on_each_symbol(__mt_find_tracing_mark_write_symbol_fn, NULL);
-+	/* FreeDonut: kallsyms_on_each_symbol() is not available to modules; MET tags stay off */
++	/* OpenDonut: kallsyms_on_each_symbol() is not available to modules; MET tags stay off */
  }
  
  VOID kalMetTagPacket(IN P_GLUE_INFO_T prGlueInfo, IN P_NATIVE_PACKET prPacket, IN ENUM_TX_PROFILING_TAG_T eTag)
@@ -663,7 +663,7 @@ index 674f4d9..2bd331e 100644
  
  #if CFG_ENABLE_WIFI_DIRECT_CFG_80211
 +#if KERNEL_VERSION(6, 0, 0) <= CFG80211_VERSION_CODE
-+/* FreeDonut: 7.x cfg80211 op signatures (see gl_init.c); single link, link_id ignored */
++/* OpenDonut: 7.x cfg80211 op signatures (see gl_init.c); single link, link_id ignored */
 +static int p2p_add_key_wdev(struct wiphy *wiphy, struct wireless_dev *wdev, int link_id,
 +	u8 key_index, bool pairwise, const u8 *mac_addr, struct key_params *params)
 +{
@@ -874,7 +874,7 @@ index 1277f75..0340347 100644
  		prGlueP2pDevInfo = prGlueInfo->prP2PDevInfo;
  
 -		*cookie = prGlueP2pDevInfo->u8Cookie++;
-+		/* FreeDonut: cfg80211 (6.x+) allocates *cookie */
++		/* OpenDonut: cfg80211 (6.x+) allocates *cookie */
  
  		prMsgChnlReq = cnmMemAlloc(prGlueInfo->prAdapter, RAM_TYPE_MSG, sizeof(MSG_P2P_CHNL_REQUEST_T));
  
@@ -883,7 +883,7 @@ index 1277f75..0340347 100644
  		}
  		/* The owner of this function please check following line*/
 -		*cookie = prGlueInfo->u8Cookie++;
-+		/* FreeDonut: cfg80211 (6.x+) allocates *cookie */
++		/* OpenDonut: cfg80211 (6.x+) allocates *cookie */
  
  		/* Channel & Channel Type & Wait time are ignored. */
  		prMsgTxReq = cnmMemAlloc(prGlueInfo->prAdapter, RAM_TYPE_MSG, sizeof(MSG_P2P_MGMT_TX_REQUEST_T));
@@ -892,7 +892,7 @@ index 1277f75..0340347 100644
  		}
  
 -		*cookie = prGlueP2pDevInfo->u8Cookie++;
-+		/* FreeDonut: cfg80211 (6.x+) allocates *cookie */
++		/* OpenDonut: cfg80211 (6.x+) allocates *cookie */
  
  		/* Channel & Channel Type & Wait time are ignored. */
  		prMsgTxReq = cnmMemAlloc(prGlueInfo->prAdapter, RAM_TYPE_MSG, sizeof(MSG_P2P_MGMT_TX_REQUEST_T));
@@ -1176,7 +1176,7 @@ index 050237b..0ba6901 100644
 +#include <linux/sched/clock.h>	/* local_clock() */
 +
 +/*
-+ * FreeDonut: strncpy() was removed from the kernel (7.x). Same semantics as the
++ * OpenDonut: strncpy() was removed from the kernel (7.x). Same semantics as the
 + * old one (copy at most n, zero-pad, no forced NUL) so vendor callers behave
 + * exactly as before.
 + */
@@ -1231,7 +1231,7 @@ index 57bc832..79311f2 100644
 -	set_fs(KERNEL_DS);
 +	loff_t pos = offset;
  
-+	/* FreeDonut: no set_fs() since 5.18; f_op->read is NULL on read_iter filesystems */
++	/* OpenDonut: no set_fs() since 5.18; f_op->read is NULL on read_iter filesystems */
  	fd = filp_open(filename, O_RDONLY, 0644);
  
  	if (IS_ERR(fd)) {
@@ -1278,7 +1278,7 @@ index 57bc832..79311f2 100644
 -	set_fs(KERNEL_DS);
 +	loff_t pos = offset;
  
-+	/* FreeDonut: no set_fs() since 5.18; f_op->write is NULL on read_iter filesystems */
++	/* OpenDonut: no set_fs() since 5.18; f_op->write is NULL on read_iter filesystems */
  	fd = filp_open(filename, O_WRONLY | O_CREAT, 0644);
  
  	if (IS_ERR(fd)) {

@@ -1,4 +1,4 @@
-From: FreeDonut <noreply@example.invalid>
+From: OpenDonut <noreply@example.invalid>
 Subject: [PATCH] ASoC: tlv320adc3xxx: add TDM slot support
 
 Implement set_tdm_slot: program the data offset (CH_OFFSET_1) from the

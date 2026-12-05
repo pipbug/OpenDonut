@@ -8,7 +8,7 @@ RequiresMountsFor=/data
 Type=simple
 # LED_SCALE dims the ring (0..1)
 Environment=LED_SCALE=0.15
-ExecStart=/data/freedonut/lva/linux-voice-assistant/.venv/bin/python /usr/local/lib/freedonut/donut-buttons.py
+ExecStart=/data/opendonut/lva/linux-voice-assistant/.venv/bin/python /usr/local/lib/opendonut/donut-buttons.py
 Restart=on-failure
 RestartSec=3
 

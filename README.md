@@ -1,6 +1,6 @@
-# FreeDonut
+# OpenDonut
 
-Mainline Linux on the Amazon Echo Dot 3rd gen (2018, D9N29T, "donut", MediaTek MT8516), running a local Home Assistant voice satellite. No Fire OS, no Amazon kernel, no cloud. (Renamed from NuEcho in December 2026.)
+Mainline Linux on the Amazon Echo Dot 3rd gen (2018, D9N29T, "donut", MediaTek MT8516), running a local Home Assistant voice satellite. No Fire OS, no Amazon kernel, no cloud. (Called NuEcho, then FreeDonut, until December 2026.)
 
 Kernel 7.3.7 with a handful of patches, Debian 13 (trixie) arm64 userspace, [Linux Voice Assistant](https://github.com/OHF-Voice/linux-voice-assistant) speaking the ESPHome protocol to Home Assistant.
 
@@ -41,11 +41,11 @@ tools/build-aec.sh         # mic front end (ALSA, echo cancellation, beamforming
 tools/build-rootfs.sh      # Debian trixie + rootfs/overlay -> out/rootfs-system_b.simg
 ```
 
-Everything builds in containers (`freedonut-build` image, `freedonut-linux` volume) from pinned, checksummed sources. The first kernel build spends about 15 minutes fetching sources.
+Everything builds in containers (`opendonut-build` image, `opendonut-linux` volume) from pinned, checksummed sources. The first kernel build spends about 15 minutes fetching sources.
 
 ## Flash
 
-Get the donut into kaeru fastboot: the first time with kamakiri-donut's own `boot-fastboot.sh`, later from a running FreeDonut with `tools/donut-cycle.py fastboot` (writes the bootloader message to misc and reboots).
+Get the donut into kaeru fastboot: the first time with kamakiri-donut's own `boot-fastboot.sh`, later from a running OpenDonut with `tools/donut-cycle.py fastboot` (writes the bootloader message to misc and reboots).
 
 ```sh
 fastboot flash boot_a out/boot-donut.img
@@ -57,7 +57,7 @@ fastboot reboot
 
 First boot, once:
 
-1. userdata as ext4 that Fire OS's kernel can still mount (erases Fire OS's /data): `mkfs.ext4 -L freedonut_data -O ^orphan_file,^metadata_csum_seed /dev/disk/by-partlabel/userdata`, then reboot.
+1. userdata as ext4 that Fire OS's kernel can still mount (erases Fire OS's /data): `mkfs.ext4 -L opendonut_data -O ^orphan_file,^metadata_csum_seed /dev/disk/by-partlabel/userdata`, then reboot.
 2. Wi-Fi: add your network to `/etc/wpa_supplicant/wpa_supplicant-wlan0.conf` on the device (it lives on /data; never in the repo), then `systemctl restart wpa_supplicant@wlan0`.
 3. `donut-lva-setup.service` installs the voice satellite onto /data when it is missing (libmpv from the image, LVA from GitHub at a pinned commit; about 3 minutes, needs internet). Later rootfs reflashes keep it.
 4. In Home Assistant: Settings > Devices & services; the ESPHome device ("Echo Dot") is discovered.

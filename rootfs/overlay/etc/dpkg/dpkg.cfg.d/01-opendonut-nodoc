@@ -1,4 +1,4 @@
-# FreeDonut: the rootfs is 1 GiB; skip docs, man pages and translations
+# OpenDonut: the rootfs is 1 GiB; skip docs, man pages and translations
 # (~100 MB). Licence texts and locale.alias stay.
 path-exclude /usr/share/doc/*
 path-include /usr/share/doc/*/copyright

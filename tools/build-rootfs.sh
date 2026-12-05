@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the FreeDonut Debian 13 (trixie, arm64) rootfs for system_b.
+# Build the OpenDonut Debian 13 (trixie, arm64) rootfs for system_b.
 #
 # On the Mac (or any docker host), after tools/build-kernel.sh:
 #   tools/build-rootfs.sh            -> out/rootfs-system_b.simg (sparse ext4, 1 GiB)
@@ -22,22 +22,22 @@ SUITE=trixie
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 
 if [[ "${1:-}" != "--inside" ]]; then
-    docker image inspect freedonut-build >/dev/null 2>&1 || docker build -t freedonut-build "$REPO/tools"
+    docker image inspect opendonut-build >/dev/null 2>&1 || docker build -t opendonut-build "$REPO/tools"
     exec docker run --rm -t --privileged \
-        -v "${FREEDONUT_VOLUME:-freedonut-linux}":/build \
-        -v "$REPO":/freedonut \
-        freedonut-build /freedonut/tools/build-rootfs.sh --inside
+        -v "${OPENDONUT_VOLUME:-opendonut-linux}":/build \
+        -v "$REPO":/opendonut \
+        opendonut-build /opendonut/tools/build-rootfs.sh --inside
 fi
 
 SRC=/build/linux-$KVER
-OUT=/freedonut/out
+OUT=/opendonut/out
 ROOT=/build/rootfs-$SUITE
 IMG=/build/rootfs-system_b.img
 SIZE=1073741824                     # system_b is exactly 1 GiB
 
-for f in "$OUT/wlan_mt6632_sdio.ko" "$OUT/libmpv-bundle.tar.gz" "$OUT/donut-aec" /freedonut/initramfs/adbd \
-         /freedonut/initramfs/firmware/WIFI_RAM_CODE_MT7668.bin \
-         /freedonut/initramfs/firmware/mediatek/mt7668pr2h.bin; do
+for f in "$OUT/wlan_mt6632_sdio.ko" "$OUT/libmpv-bundle.tar.gz" "$OUT/donut-aec" /opendonut/initramfs/adbd \
+         /opendonut/initramfs/firmware/WIFI_RAM_CODE_MT7668.bin \
+         /opendonut/initramfs/firmware/mediatek/mt7668pr2h.bin; do
     [[ -f $f ]] || { echo "missing $f (run tools/build-kernel.sh / tools/extract-wifi-fw.sh / tools/build-libmpv.sh / tools/build-aec.sh)"; exit 1; }
 done
 
@@ -55,15 +55,15 @@ PKGS=(
 
 rm -rf "$ROOT"
 mmdebstrap --mode=root --variant=minbase --aptopt='APT::Install-Recommends "false"' \
-    --dpkgopt=/freedonut/rootfs/overlay/etc/dpkg/dpkg.cfg.d/01-freedonut-nodoc \
+    --dpkgopt=/opendonut/rootfs/overlay/etc/dpkg/dpkg.cfg.d/01-opendonut-nodoc \
     --include="$(IFS=,; echo "${PKGS[*]}")" \
     --customize-hook='echo "root filesystem: $1"' \
     "$SUITE" "$ROOT" http://deb.debian.org/debian
 
 # --- device config (no secrets in the repo) ---
-cp -a /freedonut/rootfs/overlay/. "$ROOT"/
-install -m 0755 /freedonut/initramfs/usb-gadget "$ROOT/usr/local/sbin/usb-gadget"
-install -m 0755 /freedonut/initramfs/adbd "$ROOT/usr/local/sbin/adbd"
+cp -a /opendonut/rootfs/overlay/. "$ROOT"/
+install -m 0755 /opendonut/initramfs/usb-gadget "$ROOT/usr/local/sbin/usb-gadget"
+install -m 0755 /opendonut/initramfs/adbd "$ROOT/usr/local/sbin/adbd"
 chmod 0600 "$ROOT/etc/wpa_supplicant/wpa_supplicant-wlan0.conf"
 
 # --- kernel modules + Wi-Fi module ---
@@ -73,19 +73,19 @@ depmod -b "$ROOT/usr" "$KVER"
 
 # --- firmware ---
 install -d "$ROOT/usr/lib/firmware/mediatek"
-for f in /freedonut/initramfs/firmware/*; do
+for f in /opendonut/initramfs/firmware/*; do
     [[ -f $f ]] && install -m 0644 "$f" "$ROOT/usr/lib/firmware/"
 done
-install -m 0644 /freedonut/initramfs/firmware/mediatek/mt7668pr2h.bin "$ROOT/usr/lib/firmware/mediatek/"
+install -m 0644 /opendonut/initramfs/firmware/mediatek/mt7668pr2h.bin "$ROOT/usr/lib/firmware/mediatek/"
 
 # --- voice satellite: lva user (fixed ids, so files on /data keep their owner
 #     across reflashes), lingering for its PipeWire session, libmpv bundle ---
 chroot "$ROOT" groupadd --system --gid 988 lva
 chroot "$ROOT" useradd --system --uid 988 --gid 988 --no-create-home \
-    --home-dir /data/freedonut/lva --shell /usr/sbin/nologin --groups audio,pipewire lva
+    --home-dir /data/opendonut/lva --shell /usr/sbin/nologin --groups audio,pipewire lva
 install -d "$ROOT/var/lib/systemd/linger"
 : > "$ROOT/var/lib/systemd/linger/lva"
-install -D -m 0644 "$OUT/libmpv-bundle.tar.gz" "$ROOT/usr/local/share/freedonut/libmpv-bundle.tar.gz"
+install -D -m 0644 "$OUT/libmpv-bundle.tar.gz" "$ROOT/usr/local/share/opendonut/libmpv-bundle.tar.gz"
 # echo canceller (aec/donut-aec.cc, tools/build-aec.sh): links libasound2 + libwebrtc-audio-processing-1-3
 install -D -m 0755 "$OUT/donut-aec" "$ROOT/usr/local/bin/donut-aec"
 
@@ -106,6 +106,6 @@ rm -rf "$ROOT"/var/cache/apt/archives/*.deb "$ROOT"/var/lib/apt/lists/*
 # --- image: ext4 sized to the partition, then sparse for fastboot ---
 rm -f "$IMG"
 truncate -s "$SIZE" "$IMG"
-mke2fs -q -t ext4 -L freedonut_b -m 1 -d "$ROOT" "$IMG"
+mke2fs -q -t ext4 -L opendonut_b -m 1 -d "$ROOT" "$IMG"
 img2simg "$IMG" "$OUT/rootfs-system_b.simg"
 echo "rootfs: $(du -sh "$ROOT" | cut -f1) used; $(ls -l "$OUT/rootfs-system_b.simg" | awk '{print $5}') bytes sparse"

@@ -1,17 +1,24 @@
 #!/bin/sh
 # Keep device state on userdata (/data, ext4) so it survives rootfs reflashes:
-# each path below is bind-mounted from /data/freedonut/<path>, seeded from the
+# each path below is bind-mounted from /data/opendonut/<path>, seeded from the
 # rootfs copy the first time. Without /data nothing changes (state then lives on
 # the rootfs as before). Fire OS on system_a mounts the same ext4 as its /data;
-# our state stays under freedonut/.
+# our state stays under opendonut/.
 set -e
-P=/data/freedonut
+P=/data/opendonut
 PATHS="/etc/wpa_supplicant /var/lib/bluetooth /etc/ssh /root /var/log/journal /var/lib/alsa"
 # moved, not just kept: after seeding /data the rootfs copy is emptied to free
 # the (1 GiB) rootfs; regenerable apt data only (apt-get update rebuilds it)
 MOVE="/var/lib/apt/lists /var/cache/apt"
 
 mountpoint -q /data || { echo "/data not mounted; state stays on the rootfs"; exit 0; }
+# the project was called FreeDonut: move its state over once, and keep the old
+# path as a symlink (the LVA venv and the libmpv bundle hold absolute paths)
+if [ -d /data/freedonut ] && [ ! -L /data/freedonut ] && [ ! -e "$P" ]; then
+	mv /data/freedonut "$P"
+	ln -s opendonut /data/freedonut
+	echo "moved /data/freedonut to $P"
+fi
 mkdir -p "$P"
 for d in $PATHS $MOVE; do
 	t="$P$d"

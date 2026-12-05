@@ -10,7 +10,7 @@ img=${1:?usage: $0 /path/to/system_a.img}
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 dir=$(cd "$(dirname "$img")" && pwd); base=$(basename "$img")
 mkdir -p "$REPO/initramfs/firmware"
-docker run --rm -v "$dir":/bk:ro -v "$REPO/initramfs/firmware":/fw freedonut-build bash -c "
+docker run --rm -v "$dir":/bk:ro -v "$REPO/initramfs/firmware":/fw opendonut-build bash -c "
     command -v debugfs >/dev/null || { apt-get update -qq >/dev/null; apt-get install -y -qq e2fsprogs >/dev/null; }
     for f in WIFI_RAM_CODE_MT7668.bin WIFI_RAM_CODE2_SDIO_MT7668.bin mt7668_patch_e2_hdr.bin \
              EEPROM_MT7668.bin wifi.cfg; do
