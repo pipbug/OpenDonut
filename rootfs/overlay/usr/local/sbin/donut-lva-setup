@@ -31,6 +31,8 @@ fi
 H=$FD/lva
 mkdir -p "$H"
 chown lva:lva "$H"
+# replacement sounds go here (donut-lva); empty means LVA's own
+mkdir -p "$FD/sounds"
 # start at half volume: LVA's own default is 100 %
 if [ ! -e "$H/preferences.json" ]; then
 	echo '{"volume": 0.5}' > "$H/preferences.json"

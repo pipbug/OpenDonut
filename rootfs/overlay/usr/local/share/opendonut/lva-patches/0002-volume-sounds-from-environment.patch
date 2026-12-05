@@ -1,0 +1,30 @@
+Volume step/limit sounds from the environment (OpenDonut, for Linux Voice Assistant v2.0.0)
+
+LVA has command-line options for its other sounds but not these two;
+LVA_VOLUME_STEP_SOUND and LVA_VOLUME_LIMIT_SOUND replace them when set
+(donut-lva sets them from /data/opendonut/sounds).
+
+diff --git a/linux_voice_assistant/peripheral_api/v2/api.py b/linux_voice_assistant/peripheral_api/v2/api.py
+index b671d8a..e2b4393 100644
+--- a/linux_voice_assistant/peripheral_api/v2/api.py
++++ b/linux_voice_assistant/peripheral_api/v2/api.py
+@@ -20,6 +20,7 @@ from __future__ import annotations
+ import asyncio
+ import json
+ import logging
++import os
+ from pathlib import Path
+ from typing import TYPE_CHECKING, Any, Dict, List, Optional, Set
+ 
+@@ -34,8 +35,9 @@ if TYPE_CHECKING:
+ _LOGGER = logging.getLogger(__name__)
+ 
+ _SOUNDS_DIR = Path(__file__).resolve().parents[3] / "sounds"
+-_VOLUME_LIMIT_SOUND = _SOUNDS_DIR / "volume_limit.wav"
+-_VOLUME_STEP_SOUND = _SOUNDS_DIR / "volume_step.wav"
++# OpenDonut: the volume sounds have no command-line option, so donut-lva passes replacements in the environment
++_VOLUME_LIMIT_SOUND = Path(os.environ.get("LVA_VOLUME_LIMIT_SOUND") or _SOUNDS_DIR / "volume_limit.wav")
++_VOLUME_STEP_SOUND = Path(os.environ.get("LVA_VOLUME_STEP_SOUND") or _SOUNDS_DIR / "volume_step.wav")
+ HARDWARE_MUTE_TYPES = ("none", "changeable", "read_only")
+ _MEDIA_STATE_NAMES = {"IDLE": "idle", "PLAYING": "playing", "PAUSED": "pause"}
+ 

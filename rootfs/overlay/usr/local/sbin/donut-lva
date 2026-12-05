@@ -23,6 +23,28 @@ if ! pactl list short sinks 2>/dev/null | grep -q "	$OUT	"; then
 	OUT=alsa_output.platform-sound.pro-output-0
 fi
 
+# replacement sounds: <data>/sounds/<name>.<ext> (any format mpv plays), each
+# one optional; a name without a file keeps LVA's own sound. Names = LVA's
+# --<name>-sound options, plus volume-step / volume-limit (lva-patches/0002).
+SOUNDS=$(dirname "$HOME_LVA")/sounds
+sound() {
+	for f in "$SOUNDS/$1".*; do
+		if [ -f "$f" ]; then echo "$f"; return 0; fi
+	done
+	return 0
+}
+for n in wakeup start-listening processing pipeline-ended timer-finished mute unmute; do
+	f=$(sound $n)
+	if [ -n "$f" ]; then
+		set -- "--$n-sound" "$f" "$@"
+		echo "donut-lva: $n sound: $f" >&2
+	fi
+done
+f=$(sound volume-step)
+if [ -n "$f" ]; then export LVA_VOLUME_STEP_SOUND="$f"; echo "donut-lva: volume-step sound: $f" >&2; fi
+f=$(sound volume-limit)
+if [ -n "$f" ]; then export LVA_VOLUME_LIMIT_SOUND="$f"; echo "donut-lva: volume-limit sound: $f" >&2; fi
+
 cd "$LVA"
 exec "$LVA/.venv/bin/linux-voice-assistant" \
 	--name "${LVA_NAME:-Echo Dot}" \
