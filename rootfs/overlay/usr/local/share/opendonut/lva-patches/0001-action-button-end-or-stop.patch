@@ -19,7 +19,7 @@ index 2e27cbf..b671d8a 100644
              state.timer_alarm.stop_ringing()
          elif command in ("muted_on", "muted_off"):
 diff --git a/linux_voice_assistant/satellite.py b/linux_voice_assistant/satellite.py
-index 800071b..97c36ae 100644
+index 800071b..6f0d61e 100644
 --- a/linux_voice_assistant/satellite.py
 +++ b/linux_voice_assistant/satellite.py
 @@ -370,6 +370,8 @@ class VoiceSatelliteProtocol(APIServer):
@@ -49,7 +49,7 @@ index 800071b..97c36ae 100644
              if not self._tts_played:
                  self._pipeline_active = False
                  # The pipeline ended sound is for the user's own run, not one another satellite answers
-@@ -953,6 +959,35 @@ class VoiceSatelliteProtocol(APIServer):
+@@ -953,6 +959,38 @@ class VoiceSatelliteProtocol(APIServer):
              self.state.tts_player.stop()
              _LOGGER.debug("TTS response stopped manually")
  
@@ -78,6 +78,9 @@ index 800071b..97c36ae 100644
 +            self._tts_finished(pipeline_ended=False)
 +        else:
 +            was_busy = self._pipeline_active or replying or self.state.timer_alarm.ringing
++            # stopping a reply ends the conversation too: stop() runs _tts_finished(), which would
++            # otherwise open the follow-up turn of a reply that asked something
++            self._continue_conversation = False
 +            self.stop()
 +            if not was_busy:
 +                self._emit(LVAEvent.IDLE)
