@@ -3,7 +3,10 @@
 #
 # On the Mac (or any docker host), after tools/build-kernel.sh:
 #   tools/build-rootfs.sh            -> out/rootfs-system_b.simg (sparse ext4, 1 GiB)
-#   fastboot flash system_b out/rootfs-system_b.simg
+#                                       out/rootfs.img.gz (the same, raw + gzip)
+#   fresh install:  fastboot flash system_b out/rootfs-system_b.simg
+#   update (A/B):   the running system writes the other slot and boots it on
+#                   trial: gzip -dc rootfs.img.gz | donut-slot install -
 #
 # - packages from deb.debian.org via mmdebstrap (InRelease checked against
 #   debian-archive-keyring); minbase + what the voice satellite stack needs
@@ -106,7 +109,8 @@ chroot "$ROOT" systemctl enable systemd-networkd systemd-resolved systemd-timesy
     usb-gadget.service adbd.service wpa_supplicant@wlan0.service serial-getty@ttyS0.service \
     donut-wifi-mac.service donut-bt-addr.service donut-persist.service \
     donut-lva-setup.service linux-voice-assistant.service donut-buttons.service \
-    donut-wifi-watchdog.service donut-usb-watchdog.service donut-aec.service
+    donut-wifi-watchdog.service donut-usb-watchdog.service donut-aec.service \
+    donut-boot-ok.timer
 chroot "$ROOT" systemctl disable wpa_supplicant.service 2>/dev/null || true
 ln -sf /run/systemd/resolve/stub-resolv.conf "$ROOT/etc/resolv.conf"
 # per-device identity is generated on first boot, not baked into the image
@@ -120,4 +124,5 @@ rm -f "$IMG"
 truncate -s "$SIZE" "$IMG"
 mke2fs -q -t ext4 -L opendonut_b -m 1 -d "$ROOT" "$IMG"
 img2simg "$IMG" "$OUT/rootfs-system_b.simg"
+gzip -1 -c "$IMG" > "$OUT/rootfs.img.gz"
 echo "rootfs: $(du -sh "$ROOT" | cut -f1) used; $(ls -l "$OUT/rootfs-system_b.simg" | awk '{print $5}') bytes sparse"
