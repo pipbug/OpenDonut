@@ -4,7 +4,8 @@ Mainline Linux on the Amazon Echo Dot 3rd gen (2018, D9N29T, "donut", MediaTek M
 
 Kernel 7.3.7 with a handful of patches, Debian 13 (trixie) arm64 userspace, [Linux Voice Assistant](https://github.com/OHF-Voice/linux-voice-assistant) speaking the ESPHome protocol to Home Assistant.
 
-[!WARNING] Still under active development.
+> [!IMPORTANT]
+> Still under active development.
 
 ## Status
 
