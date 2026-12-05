@@ -47,6 +47,8 @@ PKGS=(
     iproute2 iputils-ping iw wpasupplicant
     bluez alsa-utils
     procps less vim-tiny ca-certificates openssh-server sudo e2fsprogs
+    # compressed swap in RAM (etc/systemd/zram-generator.conf; zram built into the kernel)
+    systemd-zram-generator
     # voice satellite: PipeWire (audio server for LVA), runtime of the audio-only
     # libmpv bundle (tools/build-libmpv.sh), Python venv + git for the first-boot
     # LVA install on /data (donut-lva-setup)
