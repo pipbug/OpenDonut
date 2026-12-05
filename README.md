@@ -10,14 +10,15 @@ Works on hardware:
 
 | Area | State |
 |---|---|
-| Boot | mainline 7.3.7 from boot_a through the unlocked LK/kaeru; initramfs switch_roots to Debian on system_b (rescue shell + adb if that fails) |
+| Boot | mainline 7.3.7 from boot_a through the unlocked LK/kaeru; initramfs switch_roots to Debian on system_a or system_b (rescue shell + adb if neither boots) |
+| Updates + rollback | A/B rootfs: `donut-slot install` writes the slot not running and boots it on trial; a boot counts once a health check passes 1-5 min in, and 3 boots without one return to the known-good slot. A new kernel in boot_a is on trial against the last good one kept in boot_b, and is put back from boot_b after 3 failed boots. The hardware watchdog and a 10 s panic reboot turn hangs into failed boots (HANDOFF.md 8p) |
 | Audio | speaker (TAS2770 over I2S), 4 microphones (2x TLV320ADC3101, TDM, 16 kHz), echo reference (AWB loopback of the speaker feed); MT8167 AFE driver vendored from MediaTek's BSP and ported to 7.3; PipeWire + WirePlumber |
 | Wi-Fi | MT7668 via MediaTek's vendor driver (mainline has none), ported to 7.3 as a patch; 2.4 + 5 GHz, WPA2 |
 | Bluetooth | btmtksdio (mainline), BlueZ |
 | Addresses | Wi-Fi and BT MACs read from this unit's IDME at boot, never stored |
-| Storage | rootfs on system_b (1 GiB); state on userdata (ext4 at /data): Wi-Fi networks, BT pairings, ssh host keys, journal, mixer state, the voice satellite |
+| Storage | rootfs on system_a/system_b (1 GiB each); state on userdata (ext4 at /data): Wi-Fi networks, BT pairings, ssh host keys, journal, mixer state, the voice satellite |
 | Access | USB networking (CDC-ECM, donut = 192.168.7.2): `adb connect 192.168.7.2:5555` (root, no auth) and ssh |
-| Voice | Linux Voice Assistant v2.0.0 with an audio-only libmpv, adopted in Home Assistant (wake word -> speech-to-text -> intent -> spoken reply works end to end); volume / action / mic-mute buttons and the 12-segment LED ring bridged to it. Wake word on the test unit: the community microWakeWord model "hey atlas" (installed on /data, not in the image) |
+| Voice | Linux Voice Assistant v2.0.0 with an audio-only libmpv, adopted in Home Assistant (wake word -> speech-to-text -> intent -> spoken reply works end to end); volume / action / mic-mute buttons and the 12-segment LED ring bridged to it; the action button starts a request without the wake word, and pressed again ends it: while you talk it ends your sentence now, while Home Assistant thinks it cancels, while it answers it stops the answer (small patch to LVA, rootfs/overlay/usr/local/share/opendonut/lva-patches). Wake word on the test unit: the community microWakeWord model "hey atlas" (installed on /data, not in the image) |
 | Speaker processing | Fire OS's playback chain rebuilt as a PipeWire filter-chain sink (speaker/): stereo-to-mono (the speaker takes one channel), automatic volume leveling, the volume-dependent speaker EQ (extracted from your own backup, not in the repo) and the 4-band compressor/limiter with a -2 dBFS ceiling (HANDOFF.md 8n) |
 | Echo cancellation + beamforming | donut-aec: all 4 mics and the speaker loopback read from ALSA in lockstep, then Fire OS's ASR front end rebuilt from its structure (aec/afe.h): per-mic subband NLMS echo cancellation with a variable step size, 8 fixed superdirective beams, a beam-referenced canceller for the echo left over, and selection of the beam group the talker is in; one channel into PipeWire as "Donut microphones (echo cancelled)". Handles the mute switch (which cuts the mics' power) without passing garbage or unlearning the echo path. About 22 % of one core. Wake word over the device's own playback at full amp on a 5 V supply, donut standing normally: 29/78 vs 25/78 for WebRTC AEC3 on one mic (still available: `--frontend aec3`) and 1/78 on the raw mic, no false triggers (HANDOFF.md 8m) |
 | LEDs | IS31FL3236 ring at 22 kHz PWM (mainline fix, kernel/patches/0007) |
@@ -42,7 +43,7 @@ tools/build-libmpv.sh      # audio-only FFmpeg + libmpv -> out/libmpv-bundle.tar
 tools/build-aec.sh         # mic front end (ALSA, echo cancellation, beamforming; WebRTC AEC3 fallback) -> out/donut-aec
 tools/extract-speaker-eq.sh /path/to/your-backup/system_a.img   # Fire OS speaker EQ -> out/speaker-eq/ (gitignored; optional)
 tools/build-speaker.sh     # speaker chain (LADSPA plugin for PipeWire) -> out/opendonut-speaker.so
-tools/build-rootfs.sh      # Debian trixie + rootfs/overlay -> out/rootfs-system_b.simg
+tools/build-rootfs.sh      # Debian trixie + rootfs/overlay -> out/rootfs-system_b.simg, out/rootfs.img.gz
 ```
 
 Everything builds in containers (`opendonut-build` image, `opendonut-linux` volume) from pinned, checksummed sources. The first kernel build spends about 15 minutes fetching sources.
@@ -57,7 +58,15 @@ fastboot flash system_b out/rootfs-system_b.simg   # 11-14 minutes through kaeru
 fastboot reboot
 ```
 
-`tools/donut-cycle.py flash` does the kernel cycle hands-free from a running system (fastboot, flash boot_a, reboot, wait for adb).
+`tools/donut-cycle.py flash` does the kernel cycle hands-free from a running system (fastboot, flash boot_a, reboot, wait for adb). The new kernel runs on trial: once a boot passes the health check it is copied into boot_b as the known-good kernel, and after 3 boots without one the initramfs puts boot_b's copy back.
+
+Rootfs updates once OpenDonut runs (no fastboot; the running slot stays untouched until the new one has proven itself):
+
+```sh
+adb push out/rootfs.img.gz /data/local/tmp/
+adb shell 'gzip -dc /data/local/tmp/rootfs.img.gz | donut-slot install - && rm /data/local/tmp/rootfs.img.gz && reboot'
+adb shell donut-slot status
+```
 
 First boot, once:
 
@@ -85,7 +94,7 @@ These protect a device that cannot be recovered without the bootrom exploit:
 | kernel/donut.config | config fragment over arm64 defconfig |
 | kernel/patches/ | mainline fixes (clocks, MMC, audio dividers, ADC3101, LED PWM) |
 | kernel/sound/mt8167/ | vendored MT8167 AFE + donut machine driver |
-| initramfs/ | busybox initramfs: switch_root to system_b, rescue shell, USB gadget + adbd |
+| initramfs/ | busybox initramfs: A/B slot and kernel-trial logic, switch_root, rescue shell, USB gadget + adbd |
 | rootfs/overlay/ | Debian config: networking, persistence, MAC setup, PipeWire, voice satellite, buttons/LEDs |
 | speaker/ | speaker chain: Fire OS's AVL + EQ + multiband compressor/limiter (C++, LADSPA plugin for PipeWire's filter-chain) |
 | aec/ | donut-aec mic front end (C++: ALSA, afe.h echo cancellation + beamforming, WebRTC AEC3 built from source as a fallback) |
