@@ -35,10 +35,11 @@ ROOT=/build/rootfs-$SUITE
 IMG=/build/rootfs-system_b.img
 SIZE=1073741824                     # system_b is exactly 1 GiB
 
-for f in "$OUT/wlan_mt6632_sdio.ko" "$OUT/libmpv-bundle.tar.gz" "$OUT/donut-aec" /opendonut/initramfs/adbd \
+for f in "$OUT/wlan_mt6632_sdio.ko" "$OUT/libmpv-bundle.tar.gz" "$OUT/donut-aec" "$OUT/opendonut-speaker.so" \
+         /opendonut/initramfs/adbd \
          /opendonut/initramfs/firmware/WIFI_RAM_CODE_MT7668.bin \
          /opendonut/initramfs/firmware/mediatek/mt7668pr2h.bin; do
-    [[ -f $f ]] || { echo "missing $f (run tools/build-kernel.sh / tools/extract-wifi-fw.sh / tools/build-libmpv.sh / tools/build-aec.sh)"; exit 1; }
+    [[ -f $f ]] || { echo "missing $f (run tools/build-kernel.sh / tools/extract-wifi-fw.sh / tools/build-libmpv.sh / tools/build-aec.sh / tools/build-speaker.sh)"; exit 1; }
 done
 
 PKGS=(
@@ -88,6 +89,15 @@ install -d "$ROOT/var/lib/systemd/linger"
 install -D -m 0644 "$OUT/libmpv-bundle.tar.gz" "$ROOT/usr/local/share/opendonut/libmpv-bundle.tar.gz"
 # echo canceller (aec/donut-aec.cc, tools/build-aec.sh): links libasound2 + libwebrtc-audio-processing-1-3
 install -D -m 0755 "$OUT/donut-aec" "$ROOT/usr/local/bin/donut-aec"
+# speaker chain (speaker/, tools/build-speaker.sh), loaded by PipeWire's filter-chain
+# (70-opendonut-speaker.conf); its EQ comes from your own Fire OS backup
+# (tools/extract-speaker-eq.sh), and without it the chain runs without EQ
+install -D -m 0644 "$OUT/opendonut-speaker.so" "$ROOT/usr/local/lib/opendonut/opendonut-speaker.so"
+if ls "$OUT"/speaker-eq/EQ_*.cfg >/dev/null 2>&1; then
+    install -D -m 0644 -t "$ROOT/usr/local/share/opendonut/speaker" "$OUT"/speaker-eq/EQ_*.cfg
+else
+    echo "note: no out/speaker-eq (tools/extract-speaker-eq.sh): the speaker chain will run without EQ"
+fi
 
 # --- services ---
 chroot "$ROOT" systemctl enable systemd-networkd systemd-resolved systemd-timesyncd \

@@ -12,11 +12,22 @@ export PULSE_SERVER=unix:$XDG_RUNTIME_DIR/pulse/native
 i=0
 while [ ! -S "$XDG_RUNTIME_DIR/pulse/native" ] && [ $i -lt 60 ]; do sleep 1; i=$((i + 1)); done
 
+# the speaker chain's sink (pipewire.conf.d/70-opendonut-speaker.conf); if it
+# never appears (plugin missing or broken), play straight to the ALSA speaker
+# rather than fail on a missing device
+OUT=opendonut-speaker
+i=0
+while ! pactl list short sinks 2>/dev/null | grep -q "	$OUT	" && [ $i -lt 10 ]; do sleep 1; i=$((i + 1)); done
+if ! pactl list short sinks 2>/dev/null | grep -q "	$OUT	"; then
+	echo "donut-lva: sink $OUT missing, using the ALSA speaker directly" >&2
+	OUT=alsa_output.platform-sound.pro-output-0
+fi
+
 cd "$LVA"
 exec "$LVA/.venv/bin/linux-voice-assistant" \
 	--name "${LVA_NAME:-Echo Dot}" \
 	--audio-input-device "Donut microphones (echo cancelled)" \
-	--audio-output-device pulse/alsa_output.platform-sound.pro-output-0 \
+	--audio-output-device pulse/$OUT \
 	--preferences-file "$HOME_LVA/preferences.json" \
 	--peripheral-volume-step 0.1 \
 	"$@"
