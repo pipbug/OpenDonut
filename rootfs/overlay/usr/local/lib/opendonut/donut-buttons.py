@@ -5,8 +5,13 @@
                       held: silent volume_set steps after 0.35 s every 0.12 s
                       (gpio-keys has no autorepeat here; LVA's volume_up would
                       also play its step sound on every repeat)
-- Action, short    -> listening_start (talk without the wake word; stops ringing timers)
-- Action, >= 0.8 s -> listening_stop (stop the reply)
+- Action           -> starts or ends a response, by LVA's state:
+                      idle -> listening_start (talk without the wake word);
+                      busy -> listening_stop, which OpenDonut's LVA patch
+                      (lva-patches/0001) turns into: listening -> end the
+                      utterance now (HA answers it), thinking -> abort the run,
+                      replying -> stop the reply; timer ringing -> timer_stop;
+                      muted -> the ring flashes red (LVA ignores the button then)
 - Mic mute switch  -> hardware_mute_type/status (read-only: only the button clears
                       it) and LVA's own mute (muted_on/off) so Home Assistant shows it
 - LED ring (12 RGB segments, sysfs) follows LVA: listening blue, thinking cyan,
@@ -33,7 +38,6 @@ EV_KEY, EV_SW = 0x01, 0x05
 KEY_VOLUMEDOWN, KEY_VOLUMEUP, KEY_PROPS = 114, 115, 130
 SW_MUTE_DEVICE = 0x0E
 EVENT = struct.Struct("llHHi")  # struct input_event (64-bit timeval)
-LONG_PRESS = 0.8
 REPEAT_DELAY, REPEAT_EVERY = 0.35, 0.12  # software repeat for held volume keys
 STEP = 10                                # %, same as LVA's --peripheral-volume-step 0.1
 DEBUG = os.environ.get("DONUT_BUTTONS_DEBUG") == "1"
@@ -80,6 +84,7 @@ class Bridge:
         self.ws = None
         self.ring = Ring()
         self.state = "idle"
+        self.timer = "idle"
         self.muted = False
         self.overlay_until = 0.0  # volume bar shown until this time
         self.volume = 0
@@ -131,6 +136,8 @@ class Bridge:
                         ev, data = msg.get("event"), msg.get("data") or {}
                         if ev == "state":
                             self.state = data.get("state", "idle")
+                        elif ev == "timer_status":
+                            self.timer = data.get("status", "idle")
                         elif ev == "volume_status":
                             old, self.volume = self.volume, int(data.get("volume", 0))
                             if old != self.volume:
@@ -142,6 +149,24 @@ class Bridge:
                 pass
             self.ws = None
             await asyncio.sleep(3)  # LVA not up (yet): retry
+
+    async def flash_muted(self):
+        """Action while muted: blink the (red) ring off and on so the press is seen."""
+        for _ in range(2):
+            self.ring.fill((0, 0, 0))
+            await asyncio.sleep(0.15)
+            self.redraw()
+            await asyncio.sleep(0.15)
+
+    async def action(self):
+        if self.muted:
+            asyncio.create_task(self.flash_muted())
+        elif self.timer == "ringing":
+            await self.send("command", "timer_stop")
+        elif self.state in ("idle", "pipeline_error"):
+            await self.send("command", "listening_start")
+        else:
+            await self.send("command", "listening_stop")
 
     def at_limit(self, up):
         return self.volume >= 100 if up else self.volume <= 0
@@ -162,12 +187,11 @@ class Bridge:
         loop = asyncio.get_running_loop()
         queue = asyncio.Queue()
         loop.add_reader(fd, lambda: queue.put_nowait((time.time(), os.read(fd, EVENT.size * 16))))
-        pressed_at, repeaters = {}, {}
+        repeaters = {}
         while True:
             arrived, data = await queue.get()
             for off in range(0, len(data) - EVENT.size + 1, EVENT.size):
                 sec, usec, typ, code, value = EVENT.unpack_from(data, off)
-                now = time.monotonic()
                 if DEBUG and typ in (EV_KEY, EV_SW):
                     print("input type=%d code=%d value=%d kernel=%.3f lag=%.0f ms"
                           % (typ, code, value, sec + usec / 1e6, (arrived - sec - usec / 1e6) * 1000), flush=True)
@@ -184,12 +208,8 @@ class Bridge:
                         repeaters[code] = asyncio.create_task(self.repeat(code == KEY_VOLUMEUP))
                     elif value == 0 and code in repeaters:
                         repeaters.pop(code).cancel()
-                elif typ == EV_KEY and code == KEY_PROPS:
-                    if value == 1:
-                        pressed_at[code] = now
-                    elif value == 0 and code in pressed_at:
-                        held = now - pressed_at.pop(code)
-                        await self.send("command", "listening_stop" if held >= LONG_PRESS else "listening_start")
+                elif typ == EV_KEY and code == KEY_PROPS and value == 1:
+                    await self.action()  # on press: no wait for the release
 
 
 async def main():

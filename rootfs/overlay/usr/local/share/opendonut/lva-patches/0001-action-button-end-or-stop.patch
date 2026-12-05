@@ -1,0 +1,87 @@
+Action button ends or stops a running pipeline (OpenDonut, for Linux Voice Assistant v2.0.0)
+
+listening_stop from a peripheral now calls Satellite.end_or_stop(): while
+listening it ends the utterance (VoiceAssistantAudio end=True, Home Assistant
+answers what was said), while waiting for the answer it aborts the run
+(VoiceAssistantRequest start=False), otherwise it stops as before.
+
+diff --git a/linux_voice_assistant/peripheral_api/v2/api.py b/linux_voice_assistant/peripheral_api/v2/api.py
+index 2e27cbf..b671d8a 100644
+--- a/linux_voice_assistant/peripheral_api/v2/api.py
++++ b/linux_voice_assistant/peripheral_api/v2/api.py
+@@ -188,7 +188,7 @@ class PeripheralApiV2:
+                 await self.refresh_status()
+         elif command == "listening_stop":
+             if satellite is not None and not state.timer_alarm.ringing:
+-                satellite.stop()
++                satellite.end_or_stop()
+         elif command == "timer_stop":
+             state.timer_alarm.stop_ringing()
+         elif command in ("muted_on", "muted_off"):
+diff --git a/linux_voice_assistant/satellite.py b/linux_voice_assistant/satellite.py
+index 800071b..97c36ae 100644
+--- a/linux_voice_assistant/satellite.py
++++ b/linux_voice_assistant/satellite.py
+@@ -370,6 +370,8 @@ class VoiceSatelliteProtocol(APIServer):
+         self._wake_word_phrase = ""
+         self._processing = False
+         self._pipeline_active = False
++        # Between RUN_START and RUN_END: Home Assistant has a run to abort (OpenDonut, end_or_stop)
++        self._run_active = False
+         self._external_wake_words: Dict[str, VoiceAssistantExternalWakeWord] = {}
+         # Set when LVA closes the connection itself to make Home Assistant read the wake word list again; music keeps playing then.
+         self._keep_music_on_disconnect = False
+@@ -616,6 +618,7 @@ class VoiceSatelliteProtocol(APIServer):
+             self._stt_text_received = False
+             self._continue_conversation = False
+             self._pipeline_active = True
++            self._run_active = True
+ 
+         elif event_type == VoiceAssistantEventType.VOICE_ASSISTANT_STT_VAD_START:
+             self._emit(LVAEvent.SPEECH_DETECTED)
+@@ -666,6 +669,9 @@ class VoiceSatelliteProtocol(APIServer):
+ 
+         elif event_type == VoiceAssistantEventType.VOICE_ASSISTANT_RUN_END:
+             self._is_streaming_audio = False
++            if not self._run_active:
++                return  # end_or_stop() aborted this run and already went idle
++            self._run_active = False
+             if not self._tts_played:
+                 self._pipeline_active = False
+                 # The pipeline ended sound is for the user's own run, not one another satellite answers
+@@ -953,6 +959,35 @@ class VoiceSatelliteProtocol(APIServer):
+             self.state.tts_player.stop()
+             _LOGGER.debug("TTS response stopped manually")
+ 
++    def end_or_stop(self) -> None:
++        """
++        Action button while the assistant is busy (OpenDonut patch).
++
++        - Listening: end the utterance now. ``VoiceAssistantAudio(end=True)`` makes Home Assistant
++          close the speech-to-text stream and answer what was said (no waiting for the endpoint).
++        - Waiting for the answer: abort the run (``VoiceAssistantRequest(start=False)``) and go idle.
++        - Replying, a timer ringing, or anything else: ``stop()``, as before; when nothing was running
++          at all (a state left behind, e.g. muted mid-run), report idle so the next press starts a run.
++        """
++        replying = self.state.stop_word.id in self.state.active_wake_words
++        if self._is_streaming_audio:
++            _LOGGER.debug("Button: ending the utterance")
++            self._is_streaming_audio = False
++            self.send_messages([VoiceAssistantAudio(end=True)])
++        elif self._run_active and not replying and not self.state.timer_alarm.ringing:
++            _LOGGER.debug("Button: aborting the run")
++            self._run_active = False
++            self.send_messages([VoiceAssistantRequest(start=False)])
++            self._processing = False
++            self.state.tts_player.stop()  # the processing sound, if any
++            self._continue_conversation = False
++            self._tts_finished(pipeline_ended=False)
++        else:
++            was_busy = self._pipeline_active or replying or self.state.timer_alarm.ringing
++            self.stop()
++            if not was_busy:
++                self._emit(LVAEvent.IDLE)
++
+     # ------------------------------------------------------------------
+     # TTS
+     # ------------------------------------------------------------------

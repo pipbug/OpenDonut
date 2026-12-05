@@ -3,7 +3,9 @@
 # reflash (tools/build-rootfs.sh) brings it back by itself:
 #   - audio-only libmpv bundle (shipped in the image) -> $FD/mpv
 #   - Linux Voice Assistant v2.0.0 (pinned commit), editable venv -> $FD/lva
-# Does nothing when both are present. FD can be pointed elsewhere for a test
+#   - OpenDonut's LVA patches (/usr/local/share/opendonut/lva-patches), applied
+#     on every run when missing, so existing installs pick up new ones
+# Does nothing when all are present. FD can be pointed elsewhere for a test
 # install (FD=/data/opendonut-test donut-lva-setup); the default is the real one.
 set -eu
 FD=${FD:-/data/opendonut}
@@ -11,6 +13,7 @@ LVA_REPO=https://github.com/OHF-Voice/linux-voice-assistant.git
 LVA_TAG=v2.0.0
 LVA_COMMIT=989c61ff5f80ee4edd7c017c29708a521d4e8e9c
 BUNDLE=/usr/local/share/opendonut/libmpv-bundle.tar.gz
+PATCHES=/usr/local/share/opendonut/lva-patches
 
 mountpoint -q /data || { echo "/data not mounted; nothing to set up"; exit 0; }
 
@@ -47,3 +50,14 @@ if [ ! -x "$H/linux-voice-assistant/.venv/bin/linux-voice-assistant" ]; then
 		-e .
 	echo "LVA $LVA_TAG installed in $H"
 fi
+
+# --- patches: skip the ones already in (they reverse-apply cleanly) ---
+cd "$H/linux-voice-assistant"
+for p in "$PATCHES"/*.patch; do
+	[ -e "$p" ] || continue
+	if sudo -u lva git -c safe.directory='*' apply -R --check "$p" 2>/dev/null; then
+		continue
+	fi
+	sudo -u lva git -c safe.directory='*' apply "$p"
+	echo "LVA patch applied: $(basename "$p")"
+done
