@@ -18,7 +18,7 @@ Works on hardware:
 | Storage | rootfs on system_b (1 GiB); state on userdata (ext4 at /data): Wi-Fi networks, BT pairings, ssh host keys, journal, mixer state, the voice satellite |
 | Access | USB networking (CDC-ECM, donut = 192.168.7.2): `adb connect 192.168.7.2:5555` (root, no auth) and ssh |
 | Voice | Linux Voice Assistant v2.0.0 with an audio-only libmpv; volume / action / mic-mute buttons and the 12-segment LED ring bridged to it |
-| Echo cancellation | donut-aec: all 4 mics and the speaker loopback read from ALSA in lockstep, WebRTC AEC3 (built from source) on mic 0, its linear-filter output into PipeWire as "Donut microphones (echo cancelled)". Wake word over the device's own playback at full amp on a 5 V supply, donut standing normally: 24/78 vs 1/78 on the raw mic, no false triggers (HANDOFF.md 8h). A spatial canceller (aec/spatial.h) is in the code but off: right side up it cancels the talker too |
+| Echo cancellation + beamforming | donut-aec: all 4 mics and the speaker loopback read from ALSA in lockstep, then Fire OS's ASR front end rebuilt from its structure (aec/afe.h): per-mic subband NLMS echo cancellation with a variable step size, 8 fixed superdirective beams, a beam-referenced canceller for the echo left over, and selection of the beam group the talker is in; one channel into PipeWire as "Donut microphones (echo cancelled)". Wake word over the device's own playback at full amp on a 5 V supply, donut standing normally: 29/78 vs 25/78 for WebRTC AEC3 on one mic (still available: `--frontend aec3`) and 1/78 on the raw mic, no false triggers (HANDOFF.md 8m) |
 | LEDs | IS31FL3236 ring at 22 kHz PWM (mainline fix, kernel/patches/0007) |
 | CPU | 598 / 747.5 / 1001 MHz (schedutil) at the bootloader's fixed 1.15 V; no Vproc driver yet |
 
@@ -37,7 +37,7 @@ Not done yet: adopting and testing in Home Assistant, wake-word tuning, eMMC HS2
 tools/extract-wifi-fw.sh /path/to/your-backup/system_a.img   # MT7668 Wi-Fi firmware -> initramfs/firmware/ (gitignored)
 tools/build-kernel.sh      # kernel, DTB, initramfs, adbd, Wi-Fi module, BT firmware -> out/boot-donut.img
 tools/build-libmpv.sh      # audio-only FFmpeg + libmpv -> out/libmpv-bundle.tar.gz
-tools/build-aec.sh         # echo canceller (ALSA + WebRTC AEC3) -> out/donut-aec
+tools/build-aec.sh         # mic front end (ALSA, echo cancellation, beamforming; WebRTC AEC3 fallback) -> out/donut-aec
 tools/build-rootfs.sh      # Debian trixie + rootfs/overlay -> out/rootfs-system_b.simg
 ```
 
@@ -83,7 +83,7 @@ These protect a device that cannot be recovered without the bootrom exploit:
 | kernel/sound/mt8167/ | vendored MT8167 AFE + donut machine driver |
 | initramfs/ | busybox initramfs: switch_root to system_b, rescue shell, USB gadget + adbd |
 | rootfs/overlay/ | Debian config: networking, persistence, MAC setup, PipeWire, voice satellite, buttons/LEDs |
-| aec/ | donut-aec echo canceller (C++: ALSA, spatial canceller, WebRTC AEC3 built from source) |
+| aec/ | donut-aec mic front end (C++: ALSA, afe.h echo cancellation + beamforming, WebRTC AEC3 built from source as a fallback) |
 | tools/build-*.sh | kernel, libmpv, echo canceller, rootfs builds (Docker) |
 | tools/pack-boot.sh | Image + DTB -> LK-compatible boot.img (MTK header, stock offsets) |
 | tools/donut-cycle.py | fastboot entry and hands-free kernel test cycle |

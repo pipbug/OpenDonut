@@ -1,38 +1,49 @@
-// donut-aec: acoustic echo cancellation for the Echo Dot 3 (donut) voice satellite.
+// donut-aec: microphone front end for the Echo Dot 3 (donut) voice satellite.
 //
 // Reads the microphones (hw:0,1: 4 x S32_LE @ 16 kHz, TDM from the two
 // TLV320ADC3101) and the AWB loopback of the speaker feed (hw:0,2: S16_LE
 // stereo @ 48 kHz, a bit-exact copy of what goes to the TAS2770) straight from
-// ALSA in one thread, runs WebRTC AEC3 on mic 0 with the loopback as reference,
-// and writes the cancelled signal (F32LE mono @ 16 kHz) into a FIFO that
-// PipeWire exposes as a source (module-pipe-tunnel, see
+// ALSA in one thread, and writes one cleaned channel (F32LE mono @ 16 kHz)
+// into a FIFO that PipeWire exposes as a source (module-pipe-tunnel, see
 // rootfs/overlay/etc/pipewire/pipewire.conf.d/60-freedonut-aec.conf).
+//
+// Front ends (--frontend):
+//   afe   (default) all four mics, after Fire OS's ASR path (aec/afe.h):
+//         per-mic subband NLMS echo cancellation, 8 fixed beams, adaptive
+//         beam-referenced cancellation of what is left of the echo, and the
+//         choice of the beam group the talker is in
+//   aec3  WebRTC AEC3 on one mic (--mic-channel), its full output or, with
+//         --output linear, its linear-filter output only (the front end
+//         before the beamformer; HANDOFF.md 8h)
 //
 // Why not PipeWire's module-echo-cancel: here the 16 kHz mic PCM is a follower
 // of the 48 kHz speaker driver and its fill moves in whole periods, so the
-// reference/capture alignment inside the graph is not stable and AEC3 never
-// converges (HANDOFF.md 8b). Both PCMs here run from the same audio PLL and
-// are read back to back from one loop, so their offset is fixed from start to
-// xrun; AEC3's delay estimator only has to find it once.
+// reference/capture alignment inside the graph is not stable and an echo
+// canceller never converges (HANDOFF.md 8b). Both PCMs here run from the same
+// audio PLL and are read back to back from one loop, so their offset is fixed
+// from start to xrun.
 //
-//   donut-aec [--fifo PATH] [--mic hw:0,1] [--ref hw:0,2] [--mic-channel 0]
-//             [--gain-db 0] [--mic-delay-ms N] [--aec3 key=value]...
-//             [--output aec|linear] [--dump DIR --dump-seconds N]
-//             [--replay DIR [--tag NAME]] [--no-aec]
+//   donut-aec [--frontend afe|aec3] [--fifo PATH] [--mic hw:0,1] [--ref hw:0,2]
+//             [--gain-db 0] [--mic-delay-ms 10]
+//             [--afe-... (see usage)]
+//             [--mic-channel 0] [--output aec|linear] [--aec3 key=value]... [--no-aec]
+//             [--dump DIR --dump-seconds N] [--replay DIR [--tag NAME]]
 //
-// --dump writes DIR/{mic,ref,out,linear}.wav (16 kHz mono S16, sample-aligned;
-// mic before the mic delay) for the first N seconds. --replay DIR runs the
-// canceller over DIR/{mic,ref}.wav instead of the hardware and writes
-// DIR/out-NAME.wav and DIR/linear-NAME.wav: settings can be compared on one
-// recording without replaying audio.
+// --dump writes DIR/{mic4,ref,out}.wav (16 kHz S16, sample-aligned; mics
+// before the mic delay, after the gain) for the first N seconds. --replay DIR
+// runs the front end over DIR/{mic4,ref}.wav instead of the hardware and
+// writes DIR/out-NAME.wav (what the FIFO would get) and, for afe, the per-mic
+// AEC outputs DIR/aec4-NAME.wav: settings can be compared on one recording
+// without replaying audio.
 // --aec3 sets one EchoCanceller3Config field (the list: --aec3 help); AEC3 is
 // built from source with this config (tools/build-aec.sh), Debian's library
-// does not export it. --output linear sends AEC3's linear-filter output (no
-// suppressor) instead of the full output.
-// --mic-delay-ms (default 10) delays the mic against the reference: the echo
-// reaches the mic only ~0.8 ms after its loopback sample on this board, and with
-// so little lead AEC3's linear filter gives up after a few seconds (transparent
-// output); 10 ms or more keeps it converged [measured 2026-12-03, HANDOFF.md].
+// does not export it.
+// --mic-delay-ms (default 10) delays the mics against the reference: the echo
+// reaches the mics only ~0.8 ms after its loopback sample on this board, and
+// with so little lead AEC3's linear filter gives up after a few seconds
+// (transparent output); 10 ms or more keeps it converged [measured 2026-12-03,
+// HANDOFF.md]. The subband canceller gets the same lead: an 8 ms frame filter
+// is only causal with a few ms of margin, and the cost is one of its 20 taps.
 
 #include <alsa/asoundlib.h>
 #include <api/audio/echo_canceller3_config.h>
@@ -41,7 +52,6 @@
 #include <modules/audio_processing/include/audio_processing.h>
 
 #include "afe.h"
-#include "spatial.h"
 
 #include <array>
 #include <functional>
@@ -404,89 +414,6 @@ class Canceller {
 	rtc::scoped_refptr<webrtc::AudioProcessing> apm_;
 };
 
-// Per-mic AEC3: AEC3's linear filter on every mic, ahead of any spatial
-// processing (a time-varying spatial stage would otherwise change the echo
-// path AEC3 has to track). Two ways to run it:
-//   kApm4  one APM with 4-channel capture (pipeline.multi_channel_capture):
-//          one render analysis and delay estimate, a linear filter per mic,
-//          and one suppressor gain shared by all four channels
-//   kSplit four mono APMs, each with its own everything
-// process() fills full4 (AEC3 output) and lin4 (linear-filter output), both
-// interleaved, mics delayed by the mic delay like Canceller's.
-class Canceller4 {
-      public:
-	enum Impl { kApm4, kSplit };
-	Canceller4(webrtc::EchoCanceller3Config c, Impl impl, int mic_delay_samples)
-	    : impl_(impl), sc1_(kRate, 1), sc4_(kRate, kMicChannels) {
-		c.filter.export_linear_aec_output = true;
-		for (int i = 0; i < kMicChannels; i++)
-			delay_.emplace_back(mic_delay_samples);
-		for (int i = 0; i < (impl == kApm4 ? 1 : kMicChannels); i++) {
-			webrtc::AudioProcessingBuilder builder;
-			builder.SetEchoControlFactory(std::make_unique<Aec3Factory>(c));
-			apm_.push_back(builder.Create());
-			webrtc::AudioProcessing::Config cfg;
-			cfg.pipeline.multi_channel_capture = impl == kApm4;
-			cfg.echo_canceller.enabled = true;
-			cfg.echo_canceller.mobile_mode = false;
-			cfg.echo_canceller.export_linear_aec_output = true;
-			cfg.high_pass_filter.enabled = true;
-			cfg.noise_suppression.enabled = false;
-			cfg.gain_controller1.enabled = false;
-			cfg.gain_controller2.enabled = false;
-			apm_.back()->ApplyConfig(cfg);
-		}
-	}
-	// also mic4 (optional): the delayed mics, interleaved
-	void process(const float *m4, const float *ref, float *full4, float *lin4, float *mic4 = nullptr) {
-		float m[kMicChannels][kFrame], o[kMicChannels][kFrame], r[kFrame];
-		for (int c = 0; c < kMicChannels; c++) {
-			for (int i = 0; i < kFrame; i++)
-				m[c][i] = m4[i * kMicChannels + c];
-			delay_[c].run(m[c], kFrame);
-		}
-		std::array<float, kFrame> l[kMicChannels];
-		for (size_t a = 0; a < apm_.size(); a++) {
-			std::copy(ref, ref + kFrame, r);  // the APM may write the render buffer
-			float *rp[] = {r};
-			apm_[a]->ProcessReverseStream(rp, sc1_, sc1_, rp);
-			apm_[a]->set_stream_delay_ms(0);
-			if (impl_ == kApm4) {
-				const float *ip[] = {m[0], m[1], m[2], m[3]};
-				float *op[] = {o[0], o[1], o[2], o[3]};
-				apm_[a]->ProcessStream(ip, sc4_, sc4_, op);
-				apm_[a]->GetLinearAecOutput(rtc::ArrayView<std::array<float, kFrame>>(l, kMicChannels));
-			} else {
-				const float *ip[] = {m[a]};
-				float *op[] = {o[a]};
-				apm_[a]->ProcessStream(ip, sc1_, sc1_, op);
-				apm_[a]->GetLinearAecOutput(rtc::ArrayView<std::array<float, kFrame>>(&l[a], 1));
-			}
-		}
-		for (int c = 0; c < kMicChannels; c++) {
-			e_mic_[c] = e_lin_[c] = 0;
-			for (int i = 0; i < kFrame; i++) {
-				full4[i * kMicChannels + c] = o[c][i];
-				lin4[i * kMicChannels + c] = l[c][i] / 32768.0f;  // AEC3 works in the S16 range
-				e_mic_[c] += (double)m[c][i] * m[c][i];
-				if (mic4)
-					mic4[i * kMicChannels + c] = m[c][i];
-				e_lin_[c] += (double)lin4[i * kMicChannels + c] * lin4[i * kMicChannels + c];
-			}
-		}
-	}
-	// as Canceller::lin_ratio_db, for mic c
-	double lin_ratio_db(int c) const { return 10 * std::log10((e_lin_[c] + 1e-20) / (e_mic_[c] + 1e-20)); }
-	int delay_ms() { return apm_[0]->GetStatistics().delay_ms.value_or(-1); }
-
-      private:
-	Impl impl_;
-	webrtc::StreamConfig sc1_, sc4_;
-	std::vector<Delay> delay_;
-	std::vector<rtc::scoped_refptr<webrtc::AudioProcessing>> apm_;
-	double e_mic_[kMicChannels] = {}, e_lin_[kMicChannels] = {};
-};
-
 double db(const float *x, int n) {
 	double e = 0;
 	for (int i = 0; i < n; i++)
@@ -494,235 +421,62 @@ double db(const float *x, int n) {
 	return 10 * std::log10(e / n + 1e-20);
 }
 
-// Second-order high-pass (RBJ biquad), for the spatial path (AEC3's output
-// already went through the APM's high-pass).
-class HighPass {
-      public:
-	explicit HighPass(double fc) {
-		double w = 2 * M_PI * fc / kRate, c = std::cos(w), al = std::sin(w) / (2 * M_SQRT1_2);
-		double a0 = 1 + al;
-		b0_ = (1 + c) / 2 / a0, b1_ = -(1 + c) / a0, b2_ = b0_, a1_ = -2 * c / a0, a2_ = (1 - al) / a0;
-	}
-	void run(float *x, int n) {
-		for (int i = 0; i < n; i++) {
-			double y = b0_ * x[i] + b1_ * x1_ + b2_ * x2_ - a1_ * y1_ - a2_ * y2_;
-			x2_ = x1_, x1_ = x[i], y2_ = y1_, y1_ = y;
-			x[i] = (float)y;
-		}
-	}
 
-      private:
-	double b0_, b1_, b2_, a1_, a2_, x1_ = 0, x2_ = 0, y1_ = 0, y2_ = 0;
+// One front end, either kind: process() takes 10 ms of mics (kFrame x 4,
+// interleaved, undelayed) and reference (16 kHz mono) and fills out.
+class FrontEnd {
+      public:
+	virtual ~FrontEnd() = default;
+	virtual void process(const float *m4, float *ref16, float *out) = 0;
+	virtual std::string status() = 0;
 };
 
-// AEC3 on the target mic plus the spatial canceller, and the choice between
-// them: while the device plays (and for 1 s after), the spatial output; else
-// AEC3's (the talker uncoloured for speech recognition once playback ducks).
-// The spatial filter learns only from blocks with the far end playing and
-// AEC3's linear residual >= 10 dB below the mic (nobody talking).
-class Pipeline {
+class AfeFrontEnd : public FrontEnd {
       public:
-	enum Mode { kAuto, kAec, kSpatial };
-	// c4 set: per-mic AEC3 (c unused); the spatial canceller then works on the
-	// four linear outputs, and the AEC3 output is delayed by D to line up with it.
-	Pipeline(Canceller &c, Mode mode, bool learn, std::string state, int target, int mic_delay,
-		 Canceller4 *c4 = nullptr)
-	    : aec_(c), c4_(c4), mode_(mode), learn_(learn), state_(std::move(state)), target_(target),
-	      align_n_(c4 ? 0 : std::max(0, mic_delay - SpatialCanceller::D)),
-	      align_aec_(c4 ? SpatialCanceller::D : 0) {
-		if (!c4 && mic_delay < SpatialCanceller::D)
-			fprintf(stderr, "donut-aec: mic delay below %d samples: spatial path misaligned\n",
-				SpatialCanceller::D);
-		set_targets(1);
+	AfeFrontEnd(const Afe::Params &p, int mic_delay_samples, bool keep_aec) : afe_(p) {
+		for (int c = 0; c < kMicChannels; c++)
+			delay_.emplace_back(mic_delay_samples);
+		afe_.keep_aec_out(keep_aec);
 	}
-
-	// 1: the spatial canceller on the target mic only. 4: one per mic, each
-	// predicting its mic from the other three (echo removed per mic, by a
-	// filter that is fixed between solves, so a talker keeps its inter-mic
-	// relation), and the spatial output is their mean (a plain beamformer).
-	// Target t's state is saved in STATE (t = the target mic) or STATE.mN.
-	void set_targets(int n) {
-		sps_.clear();
-		for (int k = 0; k < n; k++) {
-			Sp s;
-			s.mic = n == 1 ? target_ : k;
-			s.path = state_.empty() || s.mic == target_ ? state_ : state_ + ".m" + std::to_string(s.mic);
-			s.sp = std::make_unique<SpatialCanceller>();
-			s.sp->set_half_life(half_life_);
-			s.align = std::make_unique<Delay>(align_n_);
-			s.hpf = std::make_unique<HighPass>(100);
-			if (!s.path.empty() && s.sp->load(s.path))
-				fprintf(stderr, "donut-aec: spatial filter for mic %d loaded from %s\n", s.mic, s.path.c_str());
-			sps_.push_back(std::move(s));
-		}
-	}
-
-	// m4: kFrame x 4 interleaved (target mic at index target); ref16 is consumed.
-	void process(const float *m4, float *ref16, float *out, float *aec_out, float *lin, float *sp_out) {
-		double pr = 0;
-		for (int i = 0; i < kFrame; i++)
-			pr += (double)ref16[i] * ref16[i];
-		pr /= kFrame;
-		const float *src = m4;  // what the spatial canceller sees
-		double ratio;
-		if (afe_) {  // per-mic AEC3 -> beams -> ARA -> beam selection
-			c4_->process(m4, ref16, full4_, lin4_);
-			for (int i = 0; i < kFrame; i++) {
-				aec_out[i] = full4_[i * 4 + target_];
-				lin[i] = lin4_[i * 4 + target_];
-			}
-			// the same echo-only test as the spatial canceller's gate, on all four mics
-			double r = 0;
-			for (int c = 0; c < 4; c++)
-				r += c4_->lin_ratio_db(c) / 4;
-			const bool echo_only = pr > 1e-6 && r < -10;
-			afe_->process(lin4_, kFrame, sp_out, learn_ && echo_only, !echo_only);
-			std::copy(sp_out, sp_out + kFrame, out);
-			++blocks_;
-			return;
-		}
-		if (c4_) {
-			float md[kFrame * 4];
-			c4_->process(m4, ref16, full4_, lin4_, md);
-			for (int i = 0; i < kFrame; i++) {
-				aec_out[i] = full4_[i * 4 + target_];
-				lin[i] = lin4_[i * 4 + target_];
-			}
-			align_aec_.run(aec_out, kFrame);
-			ratio = c4_->lin_ratio_db(target_);
-			src = lin4_;
-			if (input_ != kLin) {  // raw (delayed) mics as the spatial references
-				for (int i = 0; i < kFrame; i++)
-					for (int c = 0; c < 4; c++)
-						if (input_ == kMic || c != target_)
-							mixed_[i * 4 + c] = md[i * 4 + c];
-						else
-							mixed_[i * 4 + c] = lin4_[i * 4 + c];
-				src = mixed_;
-			}
-		} else {
-			float m0[kFrame];
+	void process(const float *m4, float *ref16, float *out) override {
+		float m[kMicChannels][kFrame], d[kFrame * kMicChannels];
+		for (int c = 0; c < kMicChannels; c++) {
 			for (int i = 0; i < kFrame; i++)
-				m0[i] = m4[i * 4 + target_];
-			aec_.process(m0, ref16, aec_out, lin);
-			ratio = aec_.lin_ratio_db();
+				m[c][i] = m4[i * kMicChannels + c];
+			delay_[c].run(m[c], kFrame);
+			for (int i = 0; i < kFrame; i++)
+				d[i * kMicChannels + c] = m[c][i];
 		}
-		const bool far_now = pr > 1e-6;  // -60 dBFS
-		hang_ = far_now ? 100 : std::max(0, hang_ - 1);
-		const bool gate = learn_ && far_now && ratio < -10;
-		gated_ += gate;
-		++blocks_;  // also counted without learning (status percentages)
+		afe_.process(d, ref16, kFrame, out);
+	}
+	void aec_out(float *a4) { afe_.aec_out(a4, kFrame); }
+	std::string status() override { return afe_.status(); }
 
-		std::fill(sp_out, sp_out + kFrame, 0.0f);
-		const float w = 1.0f / sps_.size();
-		for (Sp &t : sps_) {
-			float m4r[kFrame * 4], y[kFrame];
-			for (int i = 0; i < kFrame; i++) {
-				// target first, then the other three in order
-				m4r[i * 4] = src[i * 4 + t.mic];
-				for (int c = 0, k = 1; c < 4; c++)
-					if (c != t.mic)
-						m4r[i * 4 + k++] = src[i * 4 + c];
-			}
-			t.sp->process(m4r, kFrame, y, gate);
-			t.align->run(y, kFrame);
-			if (!c4_)  // the linear outputs are already high-passed (APM)
-				t.hpf->run(y, kFrame);
-			for (int i = 0; i < kFrame; i++) {
-				sp_out[i] += w * y[i];
-				sp4_[i * 4 + t.mic] = y[i];
-			}
+      private:
+	Afe afe_;
+	std::vector<Delay> delay_;
+};
 
-			t.sp->reap_failed();
-			if (t.sp->solved() != t.solves) {  // a new filter went live
-				t.solves = t.sp->solved();
-				if (!t.path.empty() && (t.solves == 1 || t.solves % 30 == 0) && !t.sp->save(t.path))
-					fprintf(stderr, "donut-aec: cannot save %s\n", t.path.c_str());
-			}
-			if (learn_ && blocks_ % solve_blocks_ == 0 &&
-			    t.sp->learned_frames() - t.solved_at >= solve_blocks_ / 40 &&  // a quarter of the interval learned
-			    t.sp->solve_async()) {
-				t.solved_at = t.sp->learned_frames();
-				if (sync_)
-					t.sp->wait();  // replay: deterministic
-			}
-		}
-		bool conv = true;
-		for (Sp &t : sps_)
-			conv = conv && t.sp->converged();
-		const bool want = conv && (mode_ == kSpatial || (mode_ == kAuto && hang_ > 0));
-		for (int i = 0; i < kFrame; i++) {
-			g_ = want ? std::min(1.0f, g_ + 1.0f / 320) : std::max(0.0f, g_ - 1.0f / 320);  // 20 ms
-			out[i] = g_ * sp_out[i] + (1 - g_) * aec_out[i];
-		}
-		spatial_blocks_ += g_ > 0.5f;
+class Aec3FrontEnd : public FrontEnd {
+      public:
+	Aec3FrontEnd(const webrtc::EchoCanceller3Config &c, bool aec_on, int mic_delay_samples, int channel,
+		     bool linear)
+	    : c_(c, aec_on, mic_delay_samples), ch_(channel), linear_(linear) {}
+	void process(const float *m4, float *ref16, float *out) override {
+		float m[kFrame], full[kFrame], lin[kFrame];
+		for (int i = 0; i < kFrame; i++)
+			m[i] = m4[i * kMicChannels + ch_];
+		c_.process(m, ref16, full, lin);
+		std::copy(linear_ ? lin : full, (linear_ ? lin : full) + kFrame, out);
 	}
-	void save() {
-		for (Sp &t : sps_) {
-			t.sp->wait();
-			if (!t.path.empty() && t.sp->solved() > 0)
-				t.sp->save(t.path);
-		}
-	}
-	void set_sync(bool s) { sync_ = s; }
-	// the beamforming front end (aec/afe.h) on the per-mic AEC3 outputs; needs c4
-	void set_afe(const Afe::Params &p) { afe_ = std::make_unique<Afe>(p); }
-	std::string afe_status() { return afe_ ? afe_->status() : ""; }
-	// per-mic mode: what the spatial canceller works on: the linear outputs,
-	// the (delayed) mics, or the target's linear output with the other mics raw
-	enum Input { kLin, kMic, kHybrid };
-	void set_input(Input in) { input_ = in; }
-	void set_half_life(double s) {
-		half_life_ = s;
-		for (Sp &t : sps_)
-			t.sp->set_half_life(s);
-	}
-	// the last block's per-mic spatial outputs (4 cancellers), 4 ch interleaved
-	const float *sp4() const { return sp4_; }
-	void set_solve_blocks(int n) { solve_blocks_ = n; }
-	// per-mic mode: the last block's AEC3 and linear outputs, 4 ch interleaved
-	const float *full4() const { return full4_; }
-	const float *lin4() const { return lin4_; }
-	// status since the last call
-	std::string status() {
-		char b[160];
-		snprintf(b, sizeof b, "spatial: %s, %ld solves, learned %.0f s in total (%.0f s now), output spatial %.0f %%",
-			 sps_[0].sp->converged() ? "on" : "not yet", sps_[0].solves,
-			 sps_[0].sp->learned_frames() * SpatialCanceller::HOP / 16000.0,
-			 gated_ / 100.0, 100.0 * spatial_blocks_ / std::max(1L, blocks_ - status_at_));
-		gated_ = spatial_blocks_ = 0;
-		status_at_ = blocks_;
-		return b;
+	std::string status() override {
+		return "AEC3 delay " + std::to_string(c_.stats().delay_ms.value_or(-1)) + " ms";
 	}
 
       private:
-	Canceller &aec_;
-	Canceller4 *c4_;
-	std::unique_ptr<Afe> afe_;
-	float full4_[kFrame * 4] = {}, lin4_[kFrame * 4] = {}, mixed_[kFrame * 4] = {};
-	Input input_ = kLin;
-	int solve_blocks_ = 1000;  // 10 s
-	struct Sp {
-		int mic;
-		std::string path;
-		std::unique_ptr<SpatialCanceller> sp;
-		std::unique_ptr<Delay> align;
-		std::unique_ptr<HighPass> hpf;
-		long solves = 0, solved_at = 0;
-	};
-	std::vector<Sp> sps_;
-	float sp4_[kFrame * 4] = {};
-	double half_life_ = SpatialCanceller::kHalfLife;
-	Mode mode_;
-	bool learn_;
-	std::string state_;
-	int target_;
-	int align_n_;
-	Delay align_aec_;
-	int hang_ = 0;
-	bool sync_ = false;
-	float g_ = 0;
-	long blocks_ = 0, gated_ = 0, spatial_blocks_ = 0, status_at_ = 0;
+	Canceller c_;
+	int ch_;
+	bool linear_;
 };
 
 }  // namespace
@@ -730,6 +484,7 @@ class Pipeline {
 int main(int argc, char **argv) {
 	std::string fifo_path = "/run/user/988/freedonut-aec.fifo";
 	const char *mic_dev = "hw:0,1", *ref_dev = "hw:0,2";
+	std::string frontend = "afe";
 	int mic_channel = 0;
 	double gain_db = 0;
 	std::string dump_dir;
@@ -737,18 +492,24 @@ int main(int argc, char **argv) {
 	bool aec_on = true;
 	int mic_delay_ms = 10;
 	std::string replay_dir, tag = "replay";
-	bool output_linear = false, learn = true;
-	std::string per_mic;  // "", "apm4" or "split"
-	std::string sp_input = "lin";
-	int targets = 1;
-	bool afe = false;
+	bool output_linear = false;
 	Afe::Params afe_p;
-	double half_life = SpatialCanceller::kHalfLife;
-	int solve_blocks = 1000;
-	Pipeline::Mode mode = Pipeline::kAuto;
-	std::string state = "/data/freedonut/lva/aec-spatial.bin";
 	webrtc::EchoCanceller3Config aec3;
 	const auto knobs = aec3_knobs();
+	auto usage = [&]() {
+		fprintf(stderr,
+			"usage: %s [--frontend afe|aec3] [--fifo PATH] [--mic DEV] [--ref DEV] [--gain-db DB] "
+			"[--mic-delay-ms N]\n"
+			"  afe:  [--afe-no-aec] [--afe-aec-taps N] [--afe-aec-mu X] [--afe-aec-mu-train X] "
+			"[--afe-aec-train-s S]\n"
+			"        [--afe-aec-reg X] [--afe-aec-fixed-mu X]\n"
+			"        [--afe-loading X] [--afe-no-ara] [--afe-taps N] [--afe-mu X] [--afe-leak X] "
+			"[--afe-merge] [--afe-beam B]\n"
+			"  aec3: [--mic-channel N] [--output aec|linear] [--aec3 key=value]... [--no-aec]\n"
+			"  [--dump DIR --dump-seconds N] [--replay DIR [--tag NAME]]\n",
+			argv[0]);
+		exit(2);
+	};
 	for (int i = 1; i < argc; i++) {
 		std::string a = argv[i];
 		auto next = [&]() -> const char * {
@@ -758,7 +519,12 @@ int main(int argc, char **argv) {
 			}
 			return argv[++i];
 		};
-		if (a == "--fifo") fifo_path = next();
+		if (a == "--frontend") {
+			frontend = next();
+			if (frontend != "afe" && frontend != "aec3")
+				usage();
+		}
+		else if (a == "--fifo") fifo_path = next();
 		else if (a == "--mic") mic_dev = next();
 		else if (a == "--ref") ref_dev = next();
 		else if (a == "--mic-channel") mic_channel = atoi(next());
@@ -766,52 +532,27 @@ int main(int argc, char **argv) {
 		else if (a == "--dump") dump_dir = next();
 		else if (a == "--dump-seconds") dump_seconds = atoi(next());
 		else if (a == "--no-aec") aec_on = false;
-		else if (a == "--mic-delay-ms") mic_delay_ms = atoi(next());
+		else if (a == "--mic-delay-ms") mic_delay_ms = std::max(0, atoi(next()));
 		else if (a == "--replay") replay_dir = next();
 		else if (a == "--tag") tag = next();
-		else if (a == "--spatial-state") state = next();
-		else if (a == "--no-learn") learn = false;
-		else if (a == "--spatial-input") sp_input = next();
-		else if (a == "--afe") afe = true;
-		else if (a == "--afe-mu") afe_p.mu = atof(next());
-		else if (a == "--afe-taps") afe_p.taps = std::max(1, atoi(next()));
+		else if (a == "--afe-no-aec") afe_p.aec = false;
+		else if (a == "--afe-aec-taps") afe_p.aec_taps = std::max(1, atoi(next()));
+		else if (a == "--afe-aec-mu") afe_p.aec_mu = atof(next());
+		else if (a == "--afe-aec-mu-train") afe_p.aec_mu_train = atof(next());
+		else if (a == "--afe-aec-train-s") afe_p.aec_train_s = atof(next());
+		else if (a == "--afe-aec-reg") afe_p.aec_reg = atof(next());
+		else if (a == "--afe-aec-fixed-mu") afe_p.aec_fixed_mu = atof(next());
 		else if (a == "--afe-loading") afe_p.loading = atof(next());
-		else if (a == "--afe-leak") afe_p.leak = atof(next());
 		else if (a == "--afe-no-ara") afe_p.ara = false;
+		else if (a == "--afe-taps") afe_p.taps = std::max(1, atoi(next()));
+		else if (a == "--afe-mu") afe_p.mu = atof(next());
+		else if (a == "--afe-leak") afe_p.leak = atof(next());
 		else if (a == "--afe-merge") afe_p.merge = true;
 		else if (a == "--afe-beam") afe_p.fixed_beam = atoi(next()) % Afe::kBeams;
-		else if (a == "--spatial-targets") {
-			targets = atoi(next());
-			if (targets != 1 && targets != 4) {
-				fprintf(stderr, "donut-aec: --spatial-targets 1|4\n");
-				return 2;
-			}
-		}
-		else if (a == "--spatial-half-life") half_life = atof(next());
-		else if (a == "--spatial-solve-blocks") solve_blocks = std::max(40, atoi(next()));
-		else if (a == "--per-mic") {
-			per_mic = next();
-			if (per_mic != "apm4" && per_mic != "split") {
-				fprintf(stderr, "donut-aec: --per-mic apm4|split\n");
-				return 2;
-			}
-		}
-		else if (a == "--mode") {
-			std::string o = next();
-			if (o == "auto") mode = Pipeline::kAuto;
-			else if (o == "aec") mode = Pipeline::kAec;
-			else if (o == "spatial") mode = Pipeline::kSpatial;
-			else {
-				fprintf(stderr, "donut-aec: --mode auto|aec|spatial\n");
-				return 2;
-			}
-		}
 		else if (a == "--output") {
 			std::string o = next();
-			if (o != "aec" && o != "linear") {
-				fprintf(stderr, "donut-aec: --output aec|linear\n");
-				return 2;
-			}
+			if (o != "aec" && o != "linear")
+				usage();
 			output_linear = o == "linear";
 		} else if (a == "--aec3") {
 			std::string kv = next();
@@ -825,15 +566,7 @@ int main(int argc, char **argv) {
 			}
 			it->second(aec3, kv.substr(eq + 1));
 		} else {
-			fprintf(stderr, "usage: %s [--fifo PATH] [--mic DEV] [--ref DEV] [--mic-channel N] "
-					"[--gain-db DB] [--mic-delay-ms N] [--aec3 key=value]... [--output aec|linear] "
-					"[--mode auto|aec|spatial] [--spatial-state PATH] [--no-learn] [--per-mic apm4|split] "
-				"[--afe [--afe-mu X] [--afe-taps N] [--afe-loading X] [--afe-leak X] [--afe-no-ara] "
-				"[--afe-merge] [--afe-beam B]] "
-				"[--spatial-targets 1|4] [--spatial-input lin|mic|hybrid] [--spatial-half-life S] "
-				"[--spatial-solve-blocks N] "
-					"[--dump DIR --dump-seconds N] [--replay DIR [--tag NAME]] [--no-aec]\n", argv[0]);
-			return 2;
+			usage();
 		}
 	}
 	if (mic_channel < 0 || mic_channel >= kMicChannels) {
@@ -841,6 +574,8 @@ int main(int argc, char **argv) {
 		return 2;
 	}
 	const float gain = (float)std::pow(10.0, gain_db / 20);
+	const int mic_delay = mic_delay_ms * kRate / 1000;
+	const bool afe = frontend == "afe";
 
 	struct sigaction sa = {};
 	sa.sa_handler = on_signal;  // no SA_RESTART: a blocking read returns EINTR
@@ -848,103 +583,50 @@ int main(int argc, char **argv) {
 	sigaction(SIGINT, &sa, nullptr);
 	signal(SIGPIPE, SIG_IGN);
 
-	// AEC3 with its high-pass; no noise suppression or gain control (the wake
-	// word engine and Home Assistant's own pipeline get the plain signal).
 	if (!webrtc::EchoCanceller3Config::Validate(&aec3))
 		fprintf(stderr, "donut-aec: --aec3 values were out of range and have been clamped\n");
-	if (afe && per_mic.empty())
-		per_mic = "apm4";  // the front end works on the per-mic AEC3 outputs
-	Canceller canceller(aec3, aec_on && per_mic.empty(), mic_delay_ms * kRate / 1000);
-	std::unique_ptr<Canceller4> c4;
-	if (!per_mic.empty())
-		c4 = std::make_unique<Canceller4>(aec3, per_mic == "apm4" ? Canceller4::kApm4 : Canceller4::kSplit,
-						  mic_delay_ms * kRate / 1000);
-
-	auto configure = [&](Pipeline &p) {
-		p.set_targets(targets);
-		if (afe)
-			p.set_afe(afe_p);
-		p.set_input(sp_input == "mic" ? Pipeline::kMic : sp_input == "hybrid" ? Pipeline::kHybrid : Pipeline::kLin);
-		p.set_half_life(half_life);
-		p.set_solve_blocks(solve_blocks);
-	};
-	if (sp_input != "lin" && sp_input != "mic" && sp_input != "hybrid") {
-		fprintf(stderr, "donut-aec: --spatial-input lin|mic|hybrid\n");
-		return 2;
+	std::unique_ptr<FrontEnd> fe;
+	AfeFrontEnd *afe_fe = nullptr;
+	if (afe) {
+		auto p = std::make_unique<AfeFrontEnd>(afe_p, mic_delay, !replay_dir.empty());
+		afe_fe = p.get();
+		fe = std::move(p);
+	} else {
+		fe = std::make_unique<Aec3FrontEnd>(aec3, aec_on, mic_delay, mic_channel, output_linear);
 	}
 
 	if (!replay_dir.empty()) {
-		// mic4.wav (4 channels) when the dump has it, else mic.wav (target only: AEC3 alone)
-		int ch = 1;
-		std::vector<float> m, r = read_wav(replay_dir + "/ref.wav");
-		if (FILE *f = fopen((replay_dir + "/mic4.wav").c_str(), "rb")) {
-			fclose(f);
-			m = read_wav(replay_dir + "/mic4.wav", &ch);
-		} else {
-			m = read_wav(replay_dir + "/mic.wav", &ch);
-		}
-		if (ch != 1 && ch != 4) {
-			fprintf(stderr, "donut-aec: replay needs 1 or 4 mic channels\n");
+		int ch = 0;
+		std::vector<float> m = read_wav(replay_dir + "/mic4.wav", &ch), r = read_wav(replay_dir + "/ref.wav");
+		if (ch != kMicChannels) {
+			fprintf(stderr, "donut-aec: replay needs a 4-channel mic4.wav\n");
 			return 1;
 		}
-		if (c4 && ch != 4) {
-			fprintf(stderr, "donut-aec: --per-mic needs mic4.wav\n");
-			return 1;
-		}
-		Pipeline pipe(canceller, ch == 4 ? mode : Pipeline::kAec, learn && ch == 4, state, ch == 4 ? mic_channel : 0,
-			      mic_delay_ms * kRate / 1000, c4.get());
-		configure(pipe);
-		pipe.set_sync(true);
-		size_t n = std::min(m.size() / ch, r.size()) / kFrame * kFrame;
-		Wav wo, wa, wl, ws, wl4, wb;
+		const size_t n = std::min(m.size() / ch, r.size()) / kFrame * kFrame;
+		Wav wo, wa;
 		wo.open(replay_dir + "/out-" + tag + ".wav");
-		wa.open(replay_dir + "/aec-" + tag + ".wav");
-		wl.open(replay_dir + "/linear-" + tag + ".wav");
-		ws.open(replay_dir + "/sp-" + tag + ".wav");
-		Wav ws4;
-		if (targets == 4)
-			ws4.open(replay_dir + "/sp4-" + tag + ".wav", 4);
-		if (c4) {  // per-mic: the four linear outputs, and their plain sum (a fixed beamformer)
-			wl4.open(replay_dir + "/lin4-" + tag + ".wav", 4);
-			wb.open(replay_dir + "/bf-" + tag + ".wav");
-		}
+		if (afe_fe)
+			wa.open(replay_dir + "/aec4-" + tag + ".wav", kMicChannels);
 		timespec t0, t1;
 		clock_gettime(CLOCK_MONOTONIC, &t0);
 		for (size_t f = 0; f < n; f += kFrame) {
-			float m4[kFrame * 4] = {}, o[kFrame], a[kFrame], l[kFrame], sp[kFrame];
-			for (int i = 0; i < kFrame; i++)
-				for (int c = 0; c < ch; c++)
-					m4[i * 4 + c] = m[(f + i) * ch + c] * gain;
-			pipe.process(m4, &r[f], o, a, l, sp);
+			float m4[kFrame * kMicChannels], o[kFrame];
+			for (int i = 0; i < kFrame * kMicChannels; i++)
+				m4[i] = m[f * kMicChannels + i] * gain;
+			fe->process(m4, &r[f], o);
 			wo.write(o, kFrame);
-			wa.write(a, kFrame);
-			wl.write(l, kFrame);
-			ws.write(sp, kFrame);
-			if (targets == 4)
-				ws4.write(pipe.sp4(), kFrame);
-			if (c4) {
-				float b[kFrame];
-				for (int i = 0; i < kFrame; i++)
-					b[i] = 0.25f * (pipe.lin4()[i * 4] + pipe.lin4()[i * 4 + 1] + pipe.lin4()[i * 4 + 2] +
-							pipe.lin4()[i * 4 + 3]);
-				wl4.write(pipe.lin4(), kFrame);
-				wb.write(b, kFrame);
+			if (afe_fe) {
+				float a4[kFrame * kMicChannels];
+				afe_fe->aec_out(a4);
+				wa.write(a4, kFrame);
 			}
 		}
 		clock_gettime(CLOCK_MONOTONIC, &t1);
 		wo.close();
 		wa.close();
-		wl.close();
-		ws.close();
-		wl4.close();
-		ws4.close();
-		wb.close();
 		const double cpu = (t1.tv_sec - t0.tv_sec) + (t1.tv_nsec - t0.tv_nsec) * 1e-9;
-		printf("%s: AEC3 delay %d ms; %s; %.1f s processed in %.1f s (%.1f %% of real time, solves included)\n",
-		       tag.c_str(), c4 ? c4->delay_ms() : canceller.stats().delay_ms.value_or(-1), pipe.status().c_str(),
-		       n / (double)kRate, cpu, 100 * cpu / (n / (double)kRate));
-		if (afe)
-			printf("%s: %s\n", tag.c_str(), pipe.afe_status().c_str());
+		printf("%s: %.1f s processed in %.2f s (%.1f %% of real time); %s\n", tag.c_str(), n / (double)kRate, cpu,
+		       100 * cpu / (n / (double)kRate), fe->status().c_str());
 		return 0;
 	}
 
@@ -953,29 +635,32 @@ int main(int argc, char **argv) {
 
 	std::vector<int16_t> ref_raw(kRefFrame * kRefChannels);
 	std::vector<int32_t> mic_raw(kFrame * kMicChannels);
-	float ref_mono[kRefFrame], ref16[kFrame], mic4[kFrame * kMicChannels], out[kFrame], aec_out[kFrame],
-		lin[kFrame], sp[kFrame];
+	float ref_mono[kRefFrame], ref16[kFrame], mic4[kFrame * kMicChannels], out[kFrame];
 	Decimator3 dec;
 	Fifo fifo(fifo_path);
-	Pipeline pipe(canceller, mode, learn, state, mic_channel, mic_delay_ms * kRate / 1000, c4.get());
-	configure(pipe);
 
-	Wav dmic, dref, dout, dlin;
+	Wav dmic, dref, dout;
 	long dump_left = 0;
 	if (!dump_dir.empty() && dump_seconds > 0) {
 		if (!dmic.open(dump_dir + "/mic4.wav", kMicChannels) || !dref.open(dump_dir + "/ref.wav") ||
-		    !dout.open(dump_dir + "/out.wav") || !dlin.open(dump_dir + "/linear.wav")) {
+		    !dout.open(dump_dir + "/out.wav")) {
 			fprintf(stderr, "donut-aec: cannot write the dump in %s\n", dump_dir.c_str());
 			return 1;
 		}
 		dump_left = (long)dump_seconds * 100;
 	}
+	auto close_dump = [&]() {
+		dmic.close();
+		dref.close();
+		dout.close();
+	};
 
 	unsigned long frames = 0, restarts = 0;
-	double e_mic = 0, e_out = 0;  // running speech-band-ish energy for the status line
+	double e_mic = 0, e_out = 0;  // energies for the status line
 	while (!g_stop) {
 		// (Re)start: reference first, so it is never behind the mic and the
-		// echo always arrives after its reference sample (AEC3 is causal).
+		// echo always arrives after its reference sample (the cancellers are
+		// causal).
 		snd_pcm_drop(ref);
 		snd_pcm_drop(mic);
 		snd_pcm_prepare(ref);
@@ -992,36 +677,30 @@ int main(int argc, char **argv) {
 			dec.run(ref_mono, ref16);
 			for (int i = 0; i < kFrame * kMicChannels; i++)
 				mic4[i] = mic_raw[i] / 2147483648.0f * gain;
-			if (dump_left > 0)
-				dref.write(ref16, kFrame);  // before AEC3 may modify it
-			pipe.process(mic4, ref16, out, aec_out, lin, sp);
-
-			fifo.write(output_linear ? lin : out, kFrame);
 			if (dump_left > 0) {
+				dref.write(ref16, kFrame);  // before the front end may modify it
 				dmic.write(mic4, kFrame);
+			}
+			fe->process(mic4, ref16, out);
+			fifo.write(out, kFrame);
+			if (dump_left > 0) {
 				dout.write(out, kFrame);
-				dlin.write(lin, kFrame);
 				if (--dump_left == 0) {
-					dmic.close();
-					dref.close();
-					dout.close();
-					dlin.close();
+					close_dump();
 					fprintf(stderr, "donut-aec: dump written to %s\n", dump_dir.c_str());
 				}
 			}
 
 			float m0[kFrame];
 			for (int i = 0; i < kFrame; i++)
-				m0[i] = mic4[i * kMicChannels + mic_channel];
+				m0[i] = mic4[i * kMicChannels];
 			e_mic += std::pow(10, db(m0, kFrame) / 10);
 			e_out += std::pow(10, db(out, kFrame) / 10);
 			if (++frames % 6000 == 0) {  // every minute
-				const int delay = c4 ? c4->delay_ms() : canceller.stats().delay_ms.value_or(-1);
-				fprintf(stderr, "donut-aec: last 60 s: mic %.1f dBFS, out %.1f dBFS, AEC3 delay %d ms, "
-						"restarts %lu, fifo drops %lu (10 ms frames); %s\n",
+				fprintf(stderr, "donut-aec: last 60 s: mic 0 %.1f dBFS, out %.1f dBFS, restarts %lu, "
+						"fifo drops %lu (10 ms frames); %s\n",
 					10 * std::log10(e_mic / 6000 + 1e-20), 10 * std::log10(e_out / 6000 + 1e-20),
-					delay, restarts, fifo.dropped(),
-					afe ? pipe.afe_status().c_str() : pipe.status().c_str());
+					restarts, fifo.dropped(), fe->status().c_str());
 				e_mic = e_out = 0;
 			}
 		}
@@ -1030,13 +709,8 @@ int main(int argc, char **argv) {
 			fprintf(stderr, "donut-aec: xrun, restarting both PCMs (%lu)\n", restarts);
 		}
 	}
-	if (dump_left > 0) {
-		dmic.close();
-		dref.close();
-		dout.close();
-		dlin.close();
-	}
-	pipe.save();
+	if (dump_left > 0)
+		close_dump();
 	snd_pcm_close(mic);
 	snd_pcm_close(ref);
 	return 0;

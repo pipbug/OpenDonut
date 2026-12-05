@@ -1,5 +1,5 @@
 [Unit]
-Description=Echo canceller for the microphones (donut-aec: ALSA mic + speaker loopback -> WebRTC AEC3 -> PipeWire)
+Description=Microphone front end (donut-aec: 4 mics + speaker loopback from ALSA -> echo cancellation + beamforming -> PipeWire)
 # The FIFO lives in lva's runtime dir and is created by lva's PipeWire
 # (pipewire.conf.d/60-freedonut-aec.conf); donut-aec retries until it exists.
 After=sound.target user@988.service
@@ -9,14 +9,15 @@ Before=linux-voice-assistant.service
 [Service]
 User=lva
 Group=audio
-# AEC3's linear-filter output only: with the donut standing normally the
-# spatial canceller also cancels the talker, and AEC3's suppressor colours it
-# (HANDOFF.md 8h: 24/78 wake words vs 13 for the spatial pipeline, 6 for the
-# full AEC3 output). No spatial learning (--mode aec --no-learn, no state).
+# The default front end (--frontend afe, aec/afe.h): all four mics, per-mic
+# subband NLMS echo cancellation, 8 fixed beams, beam-referenced residual
+# cancellation and beam-group selection, after Fire OS's ASR path (HANDOFF.md
+# 8m: 29/78 wake words over playback vs 25 for AEC3's linear output on mic 0,
+# no false triggers). Fallback: --frontend aec3 --output linear.
 # +12 dB on the mics (as Fire OS's MicBoost): at the raw level a talker across
 # the room reaches the wake word model at about -60 dBFS and is missed even
 # with nothing playing (HANDOFF.md 8k).
-ExecStart=/usr/local/bin/donut-aec --gain-db 12 --output linear --mode aec --no-learn --spatial-state ""
+ExecStart=/usr/local/bin/donut-aec --gain-db 12
 Restart=always
 RestartSec=2
 # 10 ms blocks from two PCMs read in lockstep: keep it ahead of everything else
