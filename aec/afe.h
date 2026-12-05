@@ -395,6 +395,8 @@ class Afe {
 			}
 		}
 		// output and statistics from the foreground filter
+		cf Xm[K];
+		std::copy(X, X + K, Xm);
 		double see = 0, syy = 0, pey = 0, pyy = 0;
 		const float ss = 0.35f / L;  // smoothing of the step-size spectra
 		for (int k = 0; k < K; k++) {
@@ -406,10 +408,22 @@ class Afe {
 			v.eh[k] = (1 - ss) * v.eh[k] + ss * e2;
 			v.yh[k] = (1 - ss) * v.yh[k] + ss * y2;
 		}
-		if (!far)
+		// Guards. The canceller never makes a mic much louder: a residual
+		// 10 dB above the mic means the estimate is wrong (the mute switch
+		// cut the mics, something covers one, or the filter is off), so the
+		// mic passes unchanged while the filter catches up. (At 0 dB the guard
+		// fires on ordinary frames at low echo levels and passes their echo:
+		// 19/78 wake words instead of 29; at 6 dB 28, at 10 dB 29.) And no learning from a mic
+		// that is off: the mute switch cuts the mics' power, and the filter
+		// would learn that the echo has gone (below about -90 dBFS here; the
+		// floor of a live mic is about -52 dBFS after the +12 dB).
+		const bool dead = smm < 1e-9 * 0.25 * N * N;
+		if (dead || see > 10 * smm)
+			std::copy(Xm, Xm + K, X);
+		if (!far || dead)
 			return false;
 		st_mic_ += smm;
-		st_err_ += see;
+		st_err_ += std::min(see, smm);
 		// leak, averaged faster while the echo estimate dominates the residual
 		const double beta0 = 2.0 * HOP / kRate, beta_max = 0.5 * HOP / kRate;
 		// and held while the residual is well above the echo estimate itself
@@ -487,7 +501,7 @@ class Afe {
 		for (int k = 0; k < K; k++)
 			xmean += xsum_[k];
 		delta_ = (float)(p_.aec_reg * xmean / K + L * N * 1e-8);
-		// "AEC only when a reference is present": above about -70 dBFS
+		// "AEC only when a reference is present": above about -90 dBFS
 		const bool far = sxx > 1e-7 * N;
 		double smm = 0, see = 0;
 		bool adapted = false;
