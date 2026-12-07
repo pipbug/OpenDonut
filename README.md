@@ -32,7 +32,7 @@ Known issue: the Wi-Fi driver's probe fails on about 1 boot in 8. A watchdog reb
 
 ## Requirements
 
-- An Echo Dot 3rd gen **unlocked** with kamakiri-donut, with kaeru and TWRP in swdl. Follow the kamakiri-donut XDA thread.
+- An Echo Dot 3rd gen **unlocked** with kamakiri-donut, with kaeru and TWRP in swdl. Follow the [kamakiri-donut XDA thread](https://xdaforums.com/t/unlock-root-twrp-unbrick-amazon-echo-dot-3rd-gen-2018-donut.4801400/), which also covers unbricking.
 - Docker with an arm64 engine. On Apple Silicon, for example: `colima start --arch aarch64 --vm-type vz --mount-type virtiofs --cpu 8 --memory 8`.
 - `adb` and `fastboot` on the host, and a USB data connection to the donut.
 
@@ -133,7 +133,7 @@ OpenDonut is GPLv2 ([LICENSE.md](LICENSE.md)). The Wi-Fi firmware and the speake
 
 ## Credits
 
-- Unlock: R0rt1z2, xyzz, chaosmaster, bengris32 (kamakiri-donut, kaeru).
+- Unlock: R0rt1z2, xyzz, chaosmaster, bengris32 ([kamakiri-donut](https://xdaforums.com/t/unlock-root-twrp-unbrick-amazon-echo-dot-3rd-gen-2018-donut.4801400/), kaeru).
 - Hardware notes: cross-checked with HuskerMinion's TECHO5 and bboe's firebreak.
 - Drivers: the audio and Wi-Fi drivers start from MediaTek's GPL sources (AIoT BSP, Coral mt7668-wifi-mod).
 - Voice: the Open Home Foundation's Linux Voice Assistant.

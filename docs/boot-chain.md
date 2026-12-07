@@ -100,4 +100,4 @@ Only boot_a is bootable without touching slot state (kaeru has no partition sele
 - `tools/donut-cycle.py fireos` with `OPENDONUT_STOCK_BOOT=<backup boot_a.img>`: to fastboot (BCB), flash stock boot_a, wait for adb.
 - `tools/donut-cycle.py mainline`: from Fire OS, adb root writes `bootonce-bootloader` into misc (our static busybox dd; toybox dd did not stick), reboot to fastboot, flash out/boot-donut.img.
 - With the boot-root zip installed, Fire OS's default.prop has ro.secure=0, ro.debuggable=1, ro.adb.secure=0, persist.sys.usb.config=adb, so adbd runs as root with no auth.
-- Keep Fire OS unprovisioned and offline (no Wi-Fi networks): a regular OTA can rewrite LK/preloader and kill the unlock (XDA guide: only flash stock updates through TWRP).
+- Keep Fire OS unprovisioned and offline (no Wi-Fi networks): a regular OTA can rewrite LK/preloader and kill the unlock ([XDA guide](https://xdaforums.com/t/unlock-root-twrp-unbrick-amazon-echo-dot-3rd-gen-2018-donut.4801400/): only flash stock updates through TWRP).
