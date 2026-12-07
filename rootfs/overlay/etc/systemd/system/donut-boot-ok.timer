@@ -1,0 +1,8 @@
+[Unit]
+Description=Health check 60 s after boot (donut-boot-ok.service)
+
+[Timer]
+OnBootSec=60s
+
+[Install]
+WantedBy=timers.target

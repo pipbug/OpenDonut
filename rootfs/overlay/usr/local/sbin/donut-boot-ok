@@ -1,0 +1,23 @@
+#!/bin/sh
+# Health check after boot (donut-boot-ok.timer, 60 s after boot): wait up to
+# 5 min from boot for `donut-slot health`, then `donut-slot mark-good`. If the
+# boot never gets healthy while a trial is pending that the initramfs can undo
+# (a rootfs slot on trial, or a new kernel with a promoted copy in boot_b),
+# reboot so the trial loses a try. Without a pending trial nothing happens.
+while :; do
+	if r=$(donut-slot health); then
+		echo "$r"
+		exec donut-slot mark-good
+	fi
+	up=$(cut -d. -f1 /proc/uptime)
+	[ "$up" -lt 300 ] || break
+	sleep 10
+done
+echo "not healthy after 5 min: $r"
+B=/data/opendonut/boot
+s=$(findmnt -no SOURCE / | xargs lsblk -no PARTLABEL | sed 's/^system_//')
+set -- $(cat "$B/try" 2>/dev/null)
+if [ "$1" = "$s" ] || { [ -s "$B/kernel-good" ] && [ "$(cat "$B/kernel-tries" 2>/dev/null || echo 0)" -le 3 ]; }; then
+	echo "trial pending: rebooting"
+	systemctl reboot
+fi

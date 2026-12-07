@@ -1,0 +1,64 @@
+#!/bin/sh
+# First-boot setup of the voice satellite payload on userdata, so a rootfs
+# reflash (tools/build-rootfs.sh) brings it back by itself:
+#   - audio-only libmpv bundle (shipped in the image) -> $FD/mpv
+#   - Linux Voice Assistant v2.0.0 (pinned commit), editable venv -> $FD/lva
+#   - OpenDonut's LVA patches (/usr/local/share/opendonut/lva-patches), applied
+#     on every run when missing, so existing installs pick up new ones
+# Does nothing when all are present. FD can be pointed elsewhere for a test
+# install (FD=/data/opendonut-test donut-lva-setup); the default is the real one.
+set -eu
+FD=${FD:-/data/opendonut}
+LVA_REPO=https://github.com/OHF-Voice/linux-voice-assistant.git
+LVA_TAG=v2.0.0
+LVA_COMMIT=989c61ff5f80ee4edd7c017c29708a521d4e8e9c
+BUNDLE=/usr/local/share/opendonut/libmpv-bundle.tar.gz
+PATCHES=/usr/local/share/opendonut/lva-patches
+
+mountpoint -q /data || { echo "/data not mounted; nothing to set up"; exit 0; }
+
+# --- libmpv (the bundle holds ./data/opendonut/mpv/...; mapped onto $FD) ---
+if [ ! -e "$FD/mpv/lib/aarch64-linux-gnu/libmpv.so.2" ]; then
+	mkdir -p "$FD"
+	tar xzf "$BUNDLE" -C "$(dirname "$FD")" --transform "s|^\./data/opendonut|./$(basename "$FD")|"
+	rmdir "$(dirname "$FD")/data" 2>/dev/null || true  # the bundle's bare ./data entry
+	ldconfig
+	echo "libmpv bundle installed"
+fi
+
+# --- LVA, as the lva user, in its home ---
+H=$FD/lva
+mkdir -p "$H"
+chown lva:lva "$H"
+# replacement sounds go here (donut-lva); empty means LVA's own
+mkdir -p "$FD/sounds"
+# start at half volume: LVA's own default is 100 %
+if [ ! -e "$H/preferences.json" ]; then
+	echo '{"volume": 0.5}' > "$H/preferences.json"
+	chown lva:lva "$H/preferences.json"
+fi
+if [ ! -x "$H/linux-voice-assistant/.venv/bin/linux-voice-assistant" ]; then
+	rm -rf "$H/linux-voice-assistant"
+	sudo -u lva git -C "$H" clone -q --depth 1 --branch "$LVA_TAG" "$LVA_REPO"
+	got=$(sudo -u lva git -C "$H/linux-voice-assistant" rev-parse HEAD)
+	[ "$got" = "$LVA_COMMIT" ] || { echo "LVA $LVA_TAG is $got, expected $LVA_COMMIT"; exit 1; }
+	cd "$H/linux-voice-assistant"
+	sudo -u lva python3 -m venv .venv --symlinks
+	sudo -u lva .venv/bin/pip install -q --upgrade pip setuptools wheel
+	# editable: LVA finds wakewords/ and sounds/ next to its package only then
+	sudo -u lva .venv/bin/pip install -q \
+		--only-binary=numpy,aioesphomeapi,pymicro-wakeword,pyopen-wakeword,webrtc-noise-gain,netifaces2 \
+		-e .
+	echo "LVA $LVA_TAG installed in $H"
+fi
+
+# --- patches: skip the ones already in (they reverse-apply cleanly) ---
+cd "$H/linux-voice-assistant"
+for p in "$PATCHES"/*.patch; do
+	[ -e "$p" ] || continue
+	if sudo -u lva git -c safe.directory='*' apply -R --check "$p" 2>/dev/null; then
+		continue
+	fi
+	sudo -u lva git -c safe.directory='*' apply "$p"
+	echo "LVA patch applied: $(basename "$p")"
+done

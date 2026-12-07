@@ -1,0 +1,103 @@
+--- a/system/core/adb/services.c
++++ b/system/core/adb/services.c
+@@ -20,6 +20,9 @@
+ #include <unistd.h>
+ #include <string.h>
+ #include <errno.h>
++#include <dirent.h>
++#include <fcntl.h>
++#include <sys/reboot.h>
+ 
+ #include "sysdeps.h"
+ 
+@@ -112,30 +115,74 @@
+     adb_close(fd);
+ }
+ 
+-void reboot_service(int fd, void *arg)
++/*
++ * OpenDonut: no Android init here to act on sys.powerctl (the stock code then
++ * pause()d forever and wedged adbd). Reboot directly; for "bootloader" and
++ * "recovery" first put the AOSP BCB command into misc (32-byte command field
++ * at offset 0 only), which kaeru/LK honour on the next boot.
++ */
++static int write_bcb(const char *cmd)
+ {
+-    char buf[100];
+-    char property_val[PROPERTY_VALUE_MAX];
+-    int ret;
++    char path[64], dev[32], line[128], bcb[32] = { 0 };
++    DIR *d = opendir("/sys/class/block");
++    struct dirent *e;
++    int ok = 0;
+ 
+-    sync();
++    if (!d)
++        return -1;
++    while (!ok && (e = readdir(d)) != NULL) {
++        FILE *f;
++        int misc = 0;
+ 
+-    ret = snprintf(property_val, sizeof(property_val), "reboot,%s", (char *) arg);
+-    if (ret >= (int) sizeof(property_val)) {
+-        snprintf(buf, sizeof(buf), "reboot string too long. length=%d\n", ret);
+-        writex(fd, buf, strlen(buf));
+-        goto cleanup;
++        snprintf(path, sizeof(path), "/sys/class/block/%s/uevent", e->d_name);
++        f = fopen(path, "r");
++        if (!f)
++            continue;
++        dev[0] = 0;
++        while (fgets(line, sizeof(line), f)) {
++            if (!strcmp(line, "PARTNAME=misc\n"))
++                misc = 1;
++            if (!strncmp(line, "DEVNAME=", 8))
++                snprintf(dev, sizeof(dev), "/dev/%.*s", (int)strcspn(line + 8, "\n"), line + 8);
++        }
++        fclose(f);
++        if (misc && dev[0]) {
++            int m = unix_open(dev, O_WRONLY | O_SYNC);
++
++            strncpy(bcb, cmd, sizeof(bcb) - 1);
++            if (m >= 0 && pwrite(m, bcb, sizeof(bcb), 0) == (ssize_t)sizeof(bcb))
++                ok = 1;
++            if (m >= 0)
++                adb_close(m);
++        }
+     }
++    closedir(d);
++    return ok ? 0 : -1;
++}
+ 
+-    ret = property_set(ANDROID_RB_PROPERTY, property_val);
+-    if (ret < 0) {
+-        snprintf(buf, sizeof(buf), "reboot failed: %d\n", ret);
++void reboot_service(int fd, void *arg)
++{
++    const char *target = arg;
++    char buf[100];
++
++    sync();
++    if (!strcmp(target, "bootloader") || !strcmp(target, "recovery")) {
++        if (write_bcb(!strcmp(target, "bootloader") ? "bootonce-bootloader"
++                                                    : "boot-recovery") < 0) {
++            snprintf(buf, sizeof(buf), "reboot %s: cannot write BCB to misc\n", target);
++            writex(fd, buf, strlen(buf));
++            goto cleanup;
++        }
++        sync();
++    } else if (target[0]) {
++        snprintf(buf, sizeof(buf), "reboot %s: unsupported target\n", target);
+         writex(fd, buf, strlen(buf));
+         goto cleanup;
+     }
+-    // Don't return early. Give the reboot command time to take effect
+-    // to avoid messing up scripts which do "adb reboot && adb wait-for-device"
+-    while(1) { pause(); }
++    adb_close(fd);
++    free(arg);
++    reboot(RB_AUTOBOOT);
++    return;
+ cleanup:
+     free(arg);
+     adb_close(fd);

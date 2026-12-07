@@ -1,0 +1,22 @@
+From: OpenDonut <noreply@example.invalid>
+Subject: [PATCH] clk: mediatek: mt8516: fix top5 (audio divider) gate ops
+
+top5 (CLK_AUDDIV at 0x44: apll12_div0..div6 gates) is a plain register
+with set, clear and status all at 0x44, but the gates used
+mtk_clk_gate_ops_setclr, which writes BIT(shift) as the whole register
+value. Enabling one audio divider clobbered the others: on the Echo Dot 3,
+apll12_div4b (TDM/HDMI-out BCK) read enabled in clk_summary with the
+hardware gate closed, so the HDMI-out memif never advanced. clk-mt8167.c
+(same die) uses mtk_clk_gate_ops_no_setclr for these; do the same.
+
+--- a/drivers/clk/mediatek/clk-mt8516.c
++++ b/drivers/clk/mediatek/clk-mt8516.c
+@@ -542,7 +542,7 @@
+ 	GATE_MTK(_id, _name, _parent, &top4_cg_regs, _shift, &mtk_clk_gate_ops_setclr_inv)
+ 
+ #define GATE_TOP5(_id, _name, _parent, _shift)				\
+-	GATE_MTK(_id, _name, _parent, &top5_cg_regs, _shift, &mtk_clk_gate_ops_setclr)
++	GATE_MTK(_id, _name, _parent, &top5_cg_regs, _shift, &mtk_clk_gate_ops_no_setclr)
+ 
+ static const struct mtk_gate top_clks[] = {
+ 	/* TOP1 */

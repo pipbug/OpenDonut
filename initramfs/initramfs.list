@@ -1,0 +1,26 @@
+# Paths relative to the kernel tree, with this repo symlinked in as donut/ (ln -s /path/to/opendonut donut).
+dir /dev 0755 0 0
+nod /dev/console 0600 0 0 c 5 1
+dir /bin 0755 0 0
+dir /proc 0755 0 0
+dir /sys 0755 0 0
+dir /tmp 1777 0 0
+dir /mnt 0755 0 0
+file /bin/busybox donut/initramfs/busybox 0755 0 0
+file /init donut/initramfs/init 0755 0 0
+dir /etc 0755 0 0
+file /etc/profile donut/initramfs/profile 0644 0 0
+dir /usr 0755 0 0
+dir /usr/share 0755 0 0
+file /bin/tinyplay donut/initramfs/tinyplay 0755 0 0
+file /bin/tinycap donut/initramfs/tinycap 0755 0 0
+file /bin/tinymix donut/initramfs/tinymix 0755 0 0
+file /bin/tinypcminfo donut/initramfs/tinypcminfo 0755 0 0
+file /usr/share/tone-1k.wav donut/initramfs/tone-1k.wav 0644 0 0
+file /bin/adbd donut/initramfs/adbd 0755 0 0
+file /bin/usb-gadget donut/initramfs/usb-gadget 0755 0 0
+file /bin/hciprobe donut/initramfs/hciprobe 0755 0 0
+dir /lib 0755 0 0
+dir /lib/firmware 0755 0 0
+dir /lib/firmware/mediatek 0755 0 0
+file /lib/firmware/mediatek/mt7668pr2h.bin donut/initramfs/firmware/mediatek/mt7668pr2h.bin 0644 0 0

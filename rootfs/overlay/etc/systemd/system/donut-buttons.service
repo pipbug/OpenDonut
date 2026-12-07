@@ -1,0 +1,16 @@
+[Unit]
+Description=Echo Dot buttons and LED ring <-> Linux Voice Assistant (peripheral API v2)
+After=linux-voice-assistant.service
+Wants=linux-voice-assistant.service
+RequiresMountsFor=/data
+
+[Service]
+Type=simple
+# LED_SCALE dims the ring (0..1)
+Environment=LED_SCALE=0.15
+ExecStart=/data/opendonut/lva/linux-voice-assistant/.venv/bin/python /usr/local/lib/opendonut/donut-buttons.py
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

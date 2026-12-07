@@ -1,0 +1,7 @@
+[Unit]
+Description=Mark this boot good for the A/B slot logic (donut-slot)
+RequiresMountsFor=/data
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/donut-boot-ok

@@ -1,0 +1,15 @@
+# USB ECM gadget (usb-gadget.service): donut 192.168.7.2, the host gets .1 by
+# DHCP. No router/DNS offered, so the host keeps its own default route.
+[Match]
+Name=usb0
+
+[Network]
+Address=192.168.7.2/24
+DHCPServer=yes
+ConfigureWithoutCarrier=yes
+
+[DHCPServer]
+PoolOffset=1
+PoolSize=1
+EmitDNS=no
+EmitRouter=no

@@ -1,0 +1,118 @@
+#!/bin/sh
+# donut-slot: A/B rootfs slots and the boot_b kernel copy (state format and
+# boot-time rules: initramfs/init).
+#
+#   donut-slot status              booted/known-good slot, trials, kernel state
+#   donut-slot install [IMG|-]     write a raw ext4 rootfs image (file or stdin)
+#                                  to the slot not booted, put it on trial (3 boots)
+#   donut-slot try a|b             put a slot on trial without writing it
+#   donut-slot set-active a|b      make a slot the known-good one, end any trial
+#   donut-slot health              exit 0 when this boot looks healthy
+#   donut-slot mark-good           this boot passed: keep its slot, promote a
+#                                  new boot_a into boot_b (donut-boot-ok.service)
+#   donut-slot kernel-save         copy boot_a into boot_b now
+#   donut-slot kernel-restore      copy boot_b over boot_a (next boot uses it)
+#
+# Install from the Mac, e.g.:
+#   adb push out/rootfs.img.gz /data/local/tmp/ &&
+#   adb shell 'gzip -dc /data/local/tmp/rootfs.img.gz | donut-slot install - && rm /data/local/tmp/rootfs.img.gz'
+set -e
+
+die() { echo "donut-slot: $*" >&2; exit 1; }
+part() { blkid -t PARTLABEL="$1" -o device 2>/dev/null | head -n1; }
+
+mountpoint -q /data || die "/data is not mounted"
+B=/data/opendonut/boot
+mkdir -p "$B"
+get() { [ -f "$B/$1" ] && cat "$B/$1"; }
+put() { echo "$2" > "$B/$1.new" && mv "$B/$1.new" "$B/$1" && sync; }
+
+booted() {
+	dev=$(findmnt -no SOURCE /)
+	case "$(lsblk -no PARTLABEL "$dev")" in
+	system_a) echo a ;; system_b) echo b ;; *) die "root $dev is not system_a/system_b" ;;
+	esac
+}
+other() { [ "$1" = a ] && echo b || echo a; }
+slot_arg() { case "$1" in a | b) ;; *) die "slot must be a or b" ;; esac; }
+
+kernel_differs() { ! cmp -s "$(part boot_a)" "$(part boot_b)"; }
+kernel_copy() { # src dst
+	src=$(part "$1") dst=$(part "$2")
+	[ -n "$src" ] && [ -n "$dst" ] || die "no $1/$2 partition"
+	[ "$2" = boot_b ] && rm -f "$B/kernel-good"
+	dd if="$src" of="$dst" bs=1M conv=fsync status=none
+	cmp -s "$src" "$dst" || die "$2 does not match $1 after the copy"
+	[ "$2" = boot_b ] && put kernel-good "$(sha1sum < "$dst" | cut -d' ' -f1)"
+	rm -f "$B/kernel-tries"
+	echo "copied $1 to $2"
+}
+
+case "$1" in
+status)
+	echo "booted:      slot $(booted) ($(findmnt -no SOURCE /))"
+	echo "known good:  slot $(get slot || echo 'b (default)')"
+	echo "trial:       $(get try || echo none)"
+	echo "last failed: $(get failed || echo none)"
+	echo "initramfs:   $(get last-boot || echo '(no record: kernel without A/B logic?)')"
+	if kernel_differs; then
+		echo "kernel:      boot_a differs from boot_b, on trial ($(get kernel-tries || echo 0) boots)"
+	else
+		echo "kernel:      boot_a = boot_b"
+	fi
+	if [ -n "$(get kernel-good)" ]; then
+		[ "$(sha1sum < "$(part boot_b)" | cut -d' ' -f1)" = "$(get kernel-good)" ] &&
+			echo "boot_b:      promoted kernel, rollback possible" ||
+			echo "boot_b:      changed since promotion, no automatic rollback"
+	else
+		echo "boot_b:      never promoted, no automatic rollback"
+	fi
+	;;
+install)
+	src=${2:--}
+	t=$(other "$(booted)")
+	dev=$(part system_$t)
+	[ -n "$dev" ] || die "no system_$t"
+	[ "$src" = - ] || [ -f "$src" ] || die "no image $src"
+	findmnt -rno SOURCE | grep -qx "$dev" && die "$dev is mounted"
+	echo "writing system_$t ($dev)..."
+	rm -f "$B/try"
+	if [ "$src" = - ]; then dd of="$dev" bs=4M conv=fsync status=none; else dd if="$src" of="$dev" bs=4M conv=fsync status=none; fi
+	e2fsck -fp "$dev" >/dev/null || [ $? -le 1 ] || die "the image on $dev does not pass e2fsck"
+	e2label "$dev" "opendonut_$t"
+	put try "$t 3"
+	echo "system_$t on trial for 3 boots; reboot to start it"
+	;;
+try)
+	slot_arg "$2"
+	[ "$2" != "$(get slot || echo b)" ] || die "slot $2 is already the known-good slot"
+	put try "$2 3"
+	echo "slot $2 on trial for 3 boots"
+	;;
+set-active)
+	slot_arg "$2"
+	put slot "$2"
+	rm -f "$B/try"
+	echo "slot $2 is the known-good slot"
+	;;
+health)
+	state=$(systemctl is-system-running || true)
+	case "$state" in running | degraded) ;; *) echo "system $state"; exit 1 ;; esac
+	for u in adbd usb-gadget donut-aec linux-voice-assistant; do
+		systemctl -q is-active "$u.service" || { echo "$u not active"; exit 1; }
+	done
+	echo "healthy ($state)"
+	;;
+mark-good)
+	s=$(booted)
+	[ "$(get slot)" = "$s" ] || put slot "$s"
+	set -- $(get try)
+	[ "$1" = "$s" ] && { rm -f "$B/try"; echo "slot $s passed its trial"; }
+	if kernel_differs; then kernel_copy boot_a boot_b; else rm -f "$B/kernel-tries"; fi
+	[ -n "$(get kernel-good)" ] || put kernel-good "$(sha1sum < "$(part boot_b)" | cut -d' ' -f1)"
+	echo "boot marked good (slot $s)"
+	;;
+kernel-save) kernel_copy boot_a boot_b ;;
+kernel-restore) kernel_copy boot_b boot_a ;;
+*) sed -n '2,20s/^# \{0,1\}//p' "$0"; exit 2 ;;
+esac

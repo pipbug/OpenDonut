@@ -1,0 +1,28 @@
+# Device dumps contain IDME (MACs, serial, RF cal) and account data
+*.img
+*.bin
+*.dtb
+donut-backup-*/
+backup.log
+SHA256SUMS
+
+# Third-party unlock kit: all rights reserved, do not commit
+kamakiri*/
+*.zip
+
+initramfs/busybox
+out/
+
+# UART captures contain androidboot.serialno, PARTUUIDs, LED cal
+*uart-log*.txt
+*uart*.bin
+initramfs/tiny*
+initramfs/adbd
+initramfs/hciprobe
+initramfs/*.ko
+initramfs/firmware/
+initramfs/tone-*.wav
+
+# Local clutter
+.DS_Store
+session.txt

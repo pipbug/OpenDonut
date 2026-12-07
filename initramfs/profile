@@ -1,0 +1,14 @@
+# /etc/profile for the donut initramfs shell (sh -l on ttyS0).
+# A UART has no window size, so busybox line editing assumes 80 columns and long
+# lines wrap and redraw garbled in a wider terminal. resize asks the terminal for
+# its size (cursor to 999;999, then DSR) and sets it on the tty; rerun it after
+# resizing the host window. Ubuntu's busybox-static has no resize applet.
+resize() {
+	o=$(stty -g)
+	stty raw -echo min 0 time 5
+	printf '\0337\033[r\033[999;999H\033[6n\0338'
+	IFS='[;' read -r -d R _ r c
+	stty "$o"
+	[ -n "$c" ] && stty rows "$r" cols "$c"
+}
+resize

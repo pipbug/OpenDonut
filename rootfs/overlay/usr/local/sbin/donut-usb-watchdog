@@ -1,0 +1,29 @@
+#!/bin/sh
+# Re-enumerate the USB ECM gadget (adb over TCP) if the host never configures it.
+#
+# Seen 2026-12-04: after power cuts, 2 of 4 boots bound the gadget to the MUSB
+# UDC but the Mac never configured it (no usb0 carrier), so adb could not reach
+# a running system. A soft disconnect and rebind makes the host enumerate it
+# again. Runs once per boot: up to TRIES attempts, WAIT s apart, then gives up
+# (a cable that only carries power never configures; nothing to fix then).
+G=/sys/kernel/config/usb_gadget/donut
+WAIT=20
+TRIES=5
+log() { echo "donut-usb-watchdog: $*"; }
+
+udc=$(cat $G/UDC 2>/dev/null)
+[ -n "$udc" ] || { log "gadget not bound, nothing to watch"; exit 0; }
+state() { cat /sys/class/udc/"$udc"/state 2>/dev/null; }
+
+n=0
+while :; do
+	t=0
+	while [ $t -lt $WAIT ]; do
+		[ "$(state)" = configured ] && { log "host configured the gadget after $n rebinds"; exit 0; }
+		sleep 1; t=$((t + 1))
+	done
+	[ $n -ge $TRIES ] && { log "not configured after $n rebinds (state: $(state)); giving up"; exit 0; }
+	n=$((n + 1))
+	log "not configured after ${WAIT} s (state: $(state)); rebind $n/$TRIES"
+	echo "" > $G/UDC; sleep 1; echo "$udc" > $G/UDC
+done

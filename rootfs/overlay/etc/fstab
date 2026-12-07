@@ -1,0 +1,4 @@
+# OpenDonut rootfs: the initramfs picks system_a or system_b (A/B, initramfs/init)
+# and mounts it read-write before systemd starts, so / names no partition here.
+/dev/root	/	ext4	defaults,noatime,errors=remount-ro	0	0
+PARTLABEL=userdata	/data	ext4	defaults,noatime,nofail,x-systemd.device-timeout=10s	0	2

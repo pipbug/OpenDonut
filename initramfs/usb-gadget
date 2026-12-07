@@ -1,0 +1,71 @@
+#!/bin/sh
+# USB network gadget (CDC-ECM) with adbd listening on TCP:
+#   adb connect 192.168.7.2:5555
+# The Mac gets 192.168.7.1 from udhcpd (no router/DNS offered). adbd is AOSP
+# 5.1.1 (built by tools/build-kernel.sh); root shell, no auth: bring-up only.
+#
+# Why not adb over FunctionFS: on this MUSB, adbd's one-read-at-a-time bulk
+# OUT occasionally never completes (1 push in ~10-20 wedged it for good, with
+# DMA or PIO), while f_ecm with its queued requests moved 120k packets with
+# 0 errors and 60/60 random pushes passed over TCP [verified 2026-12-02].
+#
+# Started in the background by /init (rescue: full setup); the rootfs runs
+# "usb-gadget gadget" from usb-gadget.service (configfs + bind only; networkd
+# and adbd.service do the rest there). Logs to the kernel log.
+
+log() { echo "usb-gadget: $*" > /dev/kmsg; }
+mode=${1:-full}
+
+G=/sys/kernel/config/usb_gadget/donut
+
+mountpoint -q /sys/kernel/config || mount -t configfs configfs /sys/kernel/config || {
+	log "no configfs"; exit 1; }
+[ -d $G ] && { log "gadget already set up"; exit 0; }
+
+mkdir $G && cd $G || exit 1
+echo 0x1d6b > idVendor		# Linux Foundation
+echo 0x0104 > idProduct		# Multifunction Composite Gadget
+echo 0x0200 > bcdUSB
+echo 0x0100 > bcdDevice
+
+# serial from LK's androidboot.serialno at runtime: per-unit data stays out of the repo
+mkdir strings/0x409
+serial=$(sed -n 's/.*androidboot\.serialno=\([^ ]*\).*/\1/p' /proc/cmdline)
+echo "${serial:-donut}" > strings/0x409/serialnumber
+echo "OpenDonut" > strings/0x409/manufacturer
+echo "Echo Dot 3 (donut)" > strings/0x409/product
+
+mkdir -p configs/c.1/strings/0x409
+echo "ecm" > configs/c.1/strings/0x409/configuration
+echo 500 > configs/c.1/MaxPower
+
+# fixed locally administered MACs (not per-unit data)
+mkdir functions/ecm.usb0
+echo 02:4e:45:63:68:01 > functions/ecm.usb0/dev_addr	# donut side
+echo 02:4e:45:63:68:02 > functions/ecm.usb0/host_addr	# Mac side
+ln -s functions/ecm.usb0 configs/c.1/
+
+udc=$(ls /sys/class/udc 2>/dev/null | head -n 1)
+[ -n "$udc" ] || { log "no UDC (usb0 not probed?)"; exit 1; }
+echo "$udc" > UDC || { log "bind to $udc failed"; exit 1; }
+
+[ "$mode" = gadget ] && { log "ecm gadget bound to $udc"; exit 0; }
+
+ifname=$(cat functions/ecm.usb0/ifname)
+ip addr add 192.168.7.2/24 dev "$ifname" && ip link set "$ifname" up || {
+	log "$ifname not up"; exit 1; }
+cat > /tmp/udhcpd.conf <<EOF
+start 192.168.7.1
+end 192.168.7.1
+max_leases 1
+interface $ifname
+lease_file /tmp/udhcpd.leases
+option subnet 255.255.255.0
+EOF
+touch /tmp/udhcpd.leases
+udhcpd /tmp/udhcpd.conf
+
+# adbd's property_get() reads PROP_<key> from the environment: root, TCP only
+env 'PROP_ro.secure=0' 'PROP_ro.debuggable=1' 'PROP_service.adb.tcp.port=5555' HOME=/ \
+	/bin/adbd </dev/null >/dev/null 2>&1 &
+log "ecm $ifname 192.168.7.2 on $udc, adbd tcp :5555"

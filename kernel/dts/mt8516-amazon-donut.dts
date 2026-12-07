@@ -1,0 +1,887 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * Amazon Echo Dot 3rd gen (D9N29T, "donut"), PVT/DVT board.
+ * Derived from the stock Fire OS DTB (amzn,donut-pvt).
+ *
+ * Bring-up stage 1: CPU, RAM, UART0, eMMC, buttons, mute switch,
+ * Wi-Fi/BT power + SDIO bus. i2c0 enabled; I2C peripherals present but disabled until probed.
+ */
+
+/dts-v1/;
+
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/input/input.h>
+#include <dt-bindings/leds/common.h>
+#include <dt-bindings/sound/tlv320adc3xxx.h>
+#include <dt-bindings/pinctrl/mt65xx.h>
+#include <dt-bindings/power/mt8167-power.h>
+#include "mt8516.dtsi"
+
+/ {
+	/* LK matches the appended DTB on model/compatible; keep both stock strings */
+	model = "Amazon Donut PVT";
+	compatible = "amzn,donut-pvt", "amzn,donut", "mediatek,mt8516";
+
+	aliases {
+		serial0 = &uart0;
+		mmc0 = &mmc0;
+		mmc1 = &mmc2;
+	};
+
+	chosen {
+		/* LK replaces bootargs and adds /chosen/atag,* and /idme */
+		stdout-path = "serial0:921600n8";
+	};
+
+	/* LK patches reg (512 MiB minus TEE carve-out at top); stock name was memory@00000000 */
+	memory@40000000 {
+		device_type = "memory";
+		reg = <0 0x40000000 0 0x20000000>;
+	};
+
+	reserved-memory {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+
+		/* LK-owned debug regions (stock layout) */
+		ram_console@44400000 {
+			reg = <0 0x44400000 0 0x10000>;
+			no-map;
+		};
+
+		ramoops@44410000 {
+			compatible = "ramoops";
+			reg = <0 0x44410000 0 0xe0000>;
+			record-size = <0x20000>;
+			console-size = <0x40000>;
+			ftrace-size = <0>;
+			pmsg-size = <0x20000>;
+		};
+
+		minirdump@444f0000 {
+			reg = <0 0x444f0000 0 0x10000>;
+			no-map;
+		};
+	};
+
+	/* eMMC rails, always on (stock mmc_power / mmc_io) */
+	reg_mmc_3v3: regulator-mmc-3v3 {
+		compatible = "regulator-fixed";
+		regulator-name = "mmc_power";
+		regulator-min-microvolt = <3300000>;
+		regulator-max-microvolt = <3300000>;
+		regulator-always-on;
+	};
+
+	reg_mmc_1v8: regulator-mmc-1v8 {
+		compatible = "regulator-fixed";
+		regulator-name = "mmc_io";
+		regulator-min-microvolt = <1800000>;
+		regulator-max-microvolt = <1800000>;
+		regulator-always-on;
+	};
+
+	/* MT7668 PMU_EN on GPIO24; stock 500 ms settle */
+	reg_wifi_3v3: regulator-wifi-3v3 {
+		compatible = "regulator-fixed";
+		regulator-name = "sdio_fixed_3v3";
+		regulator-min-microvolt = <3300000>;
+		regulator-max-microvolt = <3300000>;
+		gpio = <&pio 24 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		startup-delay-us = <500000>;
+	};
+
+	/*
+	 * Vproc is an RT5738 on i2c1@0x57; no mainline driver. LK leaves both
+	 * VSEL registers at 0xaa = 1.15 V (300 mV + 5 mV/step, the encoding the
+	 * stock DT's 0.3..1.3 V constraints imply) [read back 2026-12-03]. It is
+	 * described as fixed so mediatek-cpufreq can scale the clock only.
+	 */
+	reg_vproc: regulator-vproc {
+		compatible = "regulator-fixed";
+		regulator-name = "vproc";
+		regulator-min-microvolt = <1150000>;
+		regulator-max-microvolt = <1150000>;
+		regulator-always-on;
+		regulator-boot-on;
+	};
+
+	gpio-keys {
+		compatible = "gpio-keys";
+		pinctrl-names = "default";
+		pinctrl-0 = <&gpio_keys_pins>;
+
+		key-volume-up {
+			label = "volume_up";
+			gpios = <&pio 7 GPIO_ACTIVE_LOW>;
+			linux,code = <KEY_VOLUMEUP>;
+			debounce-interval = <50>;
+			wakeup-source;
+		};
+
+		key-volume-down {
+			label = "volume_down";
+			gpios = <&pio 12 GPIO_ACTIVE_LOW>;
+			linux,code = <KEY_VOLUMEDOWN>;
+			debounce-interval = <50>;
+			wakeup-source;
+		};
+
+		key-action {
+			label = "action";
+			gpios = <&pio 42 GPIO_ACTIVE_LOW>;
+			linux,code = <KEY_PROPS>;	/* stock code 0x8a */
+			debounce-interval = <50>;
+			wakeup-source;
+		};
+
+		/*
+		 * Hardware mic-mute state (stock gpio-privacy state-gpios).
+		 * GPIO107 (stock enable-gpio) is the software mute request:
+		 * it can force mute on, only the button clears it. Leave it to
+		 * userspace via gpiod (pin 107, active-low).
+		 */
+		switch-mic-mute {
+			label = "mic_mute";
+			gpios = <&pio 108 GPIO_ACTIVE_LOW>;
+			linux,input-type = <EV_SW>;
+			linux,code = <SW_MUTE_DEVICE>;
+			debounce-interval = <200>;
+			wakeup-source;
+		};
+	};
+};
+
+&pwrap {
+	status = "disabled";	/* no PMIC on this board */
+};
+
+/*
+ * PSCI CPU_SUSPEND power-down states: with them, mainline stalled at ~0.25 s with
+ * CPU0 idle and deaf to IPIs, and the watchdog reset the board [verified]. Params
+ * match stock; stock 4.4 also drives the SPM/MCDI that wakes cores, which mainline
+ * lacks for MT8516 [inferred]. Keep cores in WFI until that exists.
+ */
+&cpu0 { /delete-property/ cpu-idle-states; proc-supply = <&reg_vproc>; };
+&cpu1 { /delete-property/ cpu-idle-states; proc-supply = <&reg_vproc>; };
+&cpu2 { /delete-property/ cpu-idle-states; proc-supply = <&reg_vproc>; };
+&cpu3 { /delete-property/ cpu-idle-states; proc-supply = <&reg_vproc>; };
+
+/*
+ * Vproc is fixed at LK's 1.15 V: keep only the points that voltage covers.
+ * 598 and 747.5 MHz are the stock 1.15 V OPPs; 1001 MHz is where LK leaves
+ * armpll at that voltage (every boot so far). The stock 1040..1300 MHz points
+ * need 1.2..1.3 V, i.e. a Vproc driver. mediatek-cpufreq also needs an OPP at
+ * or above its intermediate clock (mainpll_d2, 750.75 MHz): 1001 MHz is it.
+ */
+&cluster0_opp {
+	/delete-node/ opp-1040000000;
+	/delete-node/ opp-1196000000;
+	/delete-node/ opp-1300000000;
+
+	opp-1001000000 {
+		opp-hz = /bits/ 64 <1001000000>;
+		opp-microvolt = <1150000>;
+	};
+};
+
+/*
+ * SCPSYS power domains, from mt8167.dtsi (stock calls this die MT8167B). LK leaves
+ * only DISP/MM powered (SPM PWR_STATUS 0x0000BE4C: bit 3 set; CONN, MFG, ISP, VDEC,
+ * MFG_2D/ASYNC off) [verified 2026-12-01]. Only MM is declared: the driver powers
+ * every declared domain on at probe, and the others need MFG/VDEC clocks that the
+ * mt8516 clock driver lacks. With no consumer, genpd powers MM off at late init.
+ * No clocks listed: CLK_TOP_SMI_MM exists only in the mt8167 clock driver.
+ */
+&{/soc} {
+	/*
+	 * Audio front end. Driver: kernel/sound/mt8167, ported from MediaTek's AIoT BSP
+	 * (mtk-v5.10); compatible and clock-names match Amazon's stock DT. Clocks and
+	 * assigned parents from the BSP mt8516.dtsi (same mt8516-clk.h IDs as mainline).
+	 * tdm-out-mode / i2s-clock-modes values from the stock DT [stock-dt].
+	 */
+	afe: audio-controller@11140000 {
+		compatible = "mediatek,mt8167-afe-pcm";
+		#sound-dai-cells = <0>;
+		reg = <0 0x11140000 0 0x1000>,
+		      <0 0x11141000 0 0x9000>;
+		interrupts = <GIC_SPI 120 IRQ_TYPE_LEVEL_LOW>;
+		clocks = <&topckgen CLK_TOP_AUDIO>,
+			 <&topckgen CLK_TOP_APLL12_DIV0>,
+			 <&topckgen CLK_TOP_APLL12_DIV1>,
+			 <&topckgen CLK_TOP_APLL12_DIV2>,
+			 <&topckgen CLK_TOP_APLL12_DIV3>,
+			 <&topckgen CLK_TOP_APLL12_DIV4>,
+			 <&topckgen CLK_TOP_APLL12_DIV4B>,
+			 <&topckgen CLK_TOP_APLL12_DIV5>,
+			 <&topckgen CLK_TOP_APLL12_DIV5B>,
+			 <&topckgen CLK_TOP_APLL12_DIV6>,
+			 <&topckgen CLK_TOP_RG_AUD_SPDIF_IN>,
+			 <&topckgen CLK_TOP_RG_AUD_ENGEN1>,
+			 <&topckgen CLK_TOP_RG_AUD_ENGEN2>,
+			 <&topckgen CLK_TOP_RG_AUD1>,
+			 <&topckgen CLK_TOP_RG_AUD2>,
+			 <&topckgen CLK_TOP_AUD_I2S0_M_SEL>,
+			 <&topckgen CLK_TOP_AUD_I2S1_M_SEL>,
+			 <&topckgen CLK_TOP_AUD_I2S2_M_SEL>,
+			 <&topckgen CLK_TOP_AUD_I2S3_M_SEL>,
+			 <&topckgen CLK_TOP_AUD_I2S4_M_SEL>,
+			 <&topckgen CLK_TOP_AUD_I2S5_M_SEL>,
+			 <&topckgen CLK_TOP_AUD_SPDIF_B_SEL>,
+			 <&topckgen CLK_TOP_AUD_SPDIFIN_SEL>,
+			 <&topckgen CLK_TOP_UNIVPLL_D2>;
+		clock-names = "top_pdn_audio",
+			      "apll12_div0", "apll12_div1", "apll12_div2", "apll12_div3",
+			      "apll12_div4", "apll12_div4b", "apll12_div5", "apll12_div5b",
+			      "apll12_div6", "spdif_in", "engen1", "engen2", "aud1", "aud2",
+			      "i2s0_m_sel", "i2s1_m_sel", "i2s2_m_sel", "i2s3_m_sel",
+			      "i2s4_m_sel", "i2s5_m_sel", "spdif_b_sel", "spdifin_sel",
+			      "univpll_div2";
+		assigned-clocks = <&topckgen CLK_TOP_AUD1_SEL>,
+				  <&topckgen CLK_TOP_AUD2_SEL>,
+				  <&topckgen CLK_TOP_AUD_ENGEN1_SEL>,
+				  <&topckgen CLK_TOP_AUD_ENGEN2_SEL>;
+		assigned-clock-parents = <&topckgen CLK_TOP_APLL1>,
+					 <&topckgen CLK_TOP_APLL2>,
+					 <&topckgen CLK_TOP_RG_APLL1_D8_EN>,
+					 <&topckgen CLK_TOP_RG_APLL2_D8_EN>;
+		mediatek,tdm-out-mode = <1>;
+		mediatek,i2s-clock-modes = <0 1>;
+		/* mic TDM as Fire OS runs it: 1-BCK frame pulse, 4 slots for 4 ch */
+		mediatek,tdm-in-lrck-cycle = <1>;
+		mediatek,tdm-in-exact-slots;
+		pinctrl-names = "default";
+		pinctrl-0 = <&audio_pins>;
+	};
+
+	scpsys: syscon@10006000 {
+		compatible = "mediatek,mt8167-scpsys", "syscon", "simple-mfd";
+		reg = <0 0x10006000 0 0x1000>;
+
+		spm: power-controller {
+			compatible = "mediatek,mt8167-power-controller";
+			#address-cells = <1>;
+			#size-cells = <0>;
+			#power-domain-cells = <1>;
+
+			power-domain@MT8167_POWER_DOMAIN_MM {
+				reg = <MT8167_POWER_DOMAIN_MM>;
+				#power-domain-cells = <0>;
+				mediatek,infracfg = <&infracfg>;
+			};
+		};
+	};
+};
+
+&uart0 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&uart0_pins>;
+	status = "okay";
+};
+
+/* eMMC: stock is HS200 @ 200 MHz; start at HS52, add hs200 once stable */
+&mmc0 {
+	pinctrl-names = "default", "state_uhs";
+	pinctrl-0 = <&mmc0_pins_default>;
+	pinctrl-1 = <&mmc0_pins_uhs>;
+	bus-width = <8>;
+	max-frequency = <52000000>;
+	cap-mmc-highspeed;
+	/* mmc-hs200-1_8v; */
+	cap-mmc-hw-reset;
+	vmmc-supply = <&reg_mmc_3v3>;
+	vqmmc-supply = <&reg_mmc_1v8>;
+	non-removable;
+	status = "okay";
+};
+
+/* MT7668 SDIO (Wi-Fi func 1, BT func 2; BT handled by btmtksdio) */
+&mmc2 {
+	pinctrl-names = "default", "state_uhs";
+	pinctrl-0 = <&mmc2_pins_default>;
+	pinctrl-1 = <&mmc2_pins_uhs>;
+	bus-width = <4>;
+	max-frequency = <200000000>;
+	cap-sd-highspeed;
+	sd-uhs-sdr50;
+	sd-uhs-sdr104;
+	cap-sdio-irq;
+	keep-power-in-suspend;
+	non-removable;
+	vmmc-supply = <&reg_wifi_3v3>;
+	vqmmc-supply = <&reg_mmc_1v8>;
+	status = "okay";
+};
+
+/*
+ * Micro-USB port: usb0 (MUSB) as a peripheral only, for adbd over FunctionFS.
+ * D+ was rewired at the removed ESD diode pad (docs/boot-chain.md); kaeru and
+ * Fire OS enumerate at high speed on it [verified 2026-12-01].
+ */
+&usb0 {
+	dr_mode = "peripheral";
+	status = "okay";
+};
+
+&usb_phy {
+	status = "okay";
+};
+
+&i2c0 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&i2c0_pins>;
+	/*
+	 * 100 kHz: the ADC3101s at 0x18/0x1a NACK at 400 kHz (IS31FL3236 and
+	 * TSL2572 are fine either way) and ACK at 100 kHz [verified 2026-12-02].
+	 */
+	clock-frequency = <100000>;
+	status = "okay";
+
+	/*
+	 * Mic ADCs: 2x TLV320ADC3101 (stock DT mislabels them aic3101),
+	 * 4 analog mics over TDM into TDM_RX (GPIO101-103), S32 w/ 24 valid bits.
+	 */
+	/*
+	 * Both share reset GPIO2 (stock enable-gpio, active low), held deasserted
+	 * by adc-reset-hog; without reset-gpios the driver soft-resets each chip
+	 * (kernel/patches/0004). No clocks: the PLL runs from the 2.048 MHz TDM
+	 * BCLK (0005). Slots and DSP format come from the machine driver (0006).
+	 * MICBIAS 2.5 V on both pins as Fire OS runs it [verified 2026-12-02].
+	 */
+	mic_adc0: adc@18 {
+		compatible = "ti,tlv320adc3101";
+		reg = <0x18>;
+		#sound-dai-cells = <0>;
+		ti,micbias1-vg = <ADC3XXX_MICBIAS_2_5V>;
+		ti,micbias2-vg = <ADC3XXX_MICBIAS_2_5V>;
+	};
+
+	mic_adc1: adc@1a {
+		compatible = "ti,tlv320adc3101";
+		reg = <0x1a>;
+		#sound-dai-cells = <0>;
+		ti,micbias1-vg = <ADC3XXX_MICBIAS_2_5V>;
+		ti,micbias2-vg = <ADC3XXX_MICBIAS_2_5V>;
+	};
+
+	/*
+	 * LED ring: IS31FL3236(A), 12 RGB segments [verified 2026-12-01, hand-driven over
+	 * i2c-dev]. Segment 0 sits between Volume Down and Mute, numbering runs clockwise
+	 * seen from above. Segment n uses channels 3n+4..3n+6 (R,G,B); segment 11 wraps to
+	 * channels 1..3 (the stock "channel-offset = 3"). sysfs names: <color>:indicator-<n>.
+	 * Stock init (traced under TWRP): reset, 0x00=1, all LED control=1, update, then
+	 * 0x4b=1 (22 kHz PWM), which only the is31fl3236a cdef writes; 22 kHz also keeps
+	 * PWM out of the audio band. Stock scales PWM per colour from IDME LED calibration
+	 * (ledcalibparams); not applied here.
+	 * SDB on GPIO4: see led_sdb_hog in &pio.
+	 */
+	led-controller@3f {
+		compatible = "issi,is31fl3236a", "issi,is31fl3236";
+		reg = <0x3f>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+		issi,22khz-pwm;
+
+		led@4 {
+			reg = <4>;	/* segment 0 red */
+			color = <LED_COLOR_ID_RED>;
+			function = LED_FUNCTION_INDICATOR;
+			function-enumerator = <0>;
+		};
+
+		led@5 {
+			reg = <5>;	/* segment 0 green */
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_INDICATOR;
+			function-enumerator = <0>;
+		};
+
+		led@6 {
+			reg = <6>;	/* segment 0 blue */
+			color = <LED_COLOR_ID_BLUE>;
+			function = LED_FUNCTION_INDICATOR;
+			function-enumerator = <0>;
+		};
+
+		led@7 {
+			reg = <7>;	/* segment 1 red */
+			color = <LED_COLOR_ID_RED>;
+			function = LED_FUNCTION_INDICATOR;
+			function-enumerator = <1>;
+		};
+
+		led@8 {
+			reg = <8>;	/* segment 1 green */
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_INDICATOR;
+			function-enumerator = <1>;
+		};
+
+		led@9 {
+			reg = <9>;	/* segment 1 blue */
+			color = <LED_COLOR_ID_BLUE>;
+			function = LED_FUNCTION_INDICATOR;
+			function-enumerator = <1>;
+		};
+
+		led@10 {
+			reg = <10>;	/* segment 2 red */
+			color = <LED_COLOR_ID_RED>;
+			function = LED_FUNCTION_INDICATOR;
+			function-enumerator = <2>;
+		};
+
+		led@11 {
+			reg = <11>;	/* segment 2 green */
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_INDICATOR;
+			function-enumerator = <2>;
+		};
+
+		led@12 {
+			reg = <12>;	/* segment 2 blue */
+			color = <LED_COLOR_ID_BLUE>;
+			function = LED_FUNCTION_INDICATOR;
+			function-enumerator = <2>;
+		};
+
+		led@13 {
+			reg = <13>;	/* segment 3 red */
+			color = <LED_COLOR_ID_RED>;
+			function = LED_FUNCTION_INDICATOR;
+			function-enumerator = <3>;
+		};
+
+		led@14 {
+			reg = <14>;	/* segment 3 green */
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_INDICATOR;
+			function-enumerator = <3>;
+		};
+
+		led@15 {
+			reg = <15>;	/* segment 3 blue */
+			color = <LED_COLOR_ID_BLUE>;
+			function = LED_FUNCTION_INDICATOR;
+			function-enumerator = <3>;
+		};
+
+		led@16 {
+			reg = <16>;	/* segment 4 red */
+			color = <LED_COLOR_ID_RED>;
+			function = LED_FUNCTION_INDICATOR;
+			function-enumerator = <4>;
+		};
+
+		led@17 {
+			reg = <17>;	/* segment 4 green */
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_INDICATOR;
+			function-enumerator = <4>;
+		};
+
+		led@18 {
+			reg = <18>;	/* segment 4 blue */
+			color = <LED_COLOR_ID_BLUE>;
+			function = LED_FUNCTION_INDICATOR;
+			function-enumerator = <4>;
+		};
+
+		led@19 {
+			reg = <19>;	/* segment 5 red */
+			color = <LED_COLOR_ID_RED>;
+			function = LED_FUNCTION_INDICATOR;
+			function-enumerator = <5>;
+		};
+
+		led@20 {
+			reg = <20>;	/* segment 5 green */
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_INDICATOR;
+			function-enumerator = <5>;
+		};
+
+		led@21 {
+			reg = <21>;	/* segment 5 blue */
+			color = <LED_COLOR_ID_BLUE>;
+			function = LED_FUNCTION_INDICATOR;
+			function-enumerator = <5>;
+		};
+
+		led@22 {
+			reg = <22>;	/* segment 6 red */
+			color = <LED_COLOR_ID_RED>;
+			function = LED_FUNCTION_INDICATOR;
+			function-enumerator = <6>;
+		};
+
+		led@23 {
+			reg = <23>;	/* segment 6 green */
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_INDICATOR;
+			function-enumerator = <6>;
+		};
+
+		led@24 {
+			reg = <24>;	/* segment 6 blue */
+			color = <LED_COLOR_ID_BLUE>;
+			function = LED_FUNCTION_INDICATOR;
+			function-enumerator = <6>;
+		};
+
+		led@25 {
+			reg = <25>;	/* segment 7 red */
+			color = <LED_COLOR_ID_RED>;
+			function = LED_FUNCTION_INDICATOR;
+			function-enumerator = <7>;
+		};
+
+		led@26 {
+			reg = <26>;	/* segment 7 green */
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_INDICATOR;
+			function-enumerator = <7>;
+		};
+
+		led@27 {
+			reg = <27>;	/* segment 7 blue */
+			color = <LED_COLOR_ID_BLUE>;
+			function = LED_FUNCTION_INDICATOR;
+			function-enumerator = <7>;
+		};
+
+		led@28 {
+			reg = <28>;	/* segment 8 red */
+			color = <LED_COLOR_ID_RED>;
+			function = LED_FUNCTION_INDICATOR;
+			function-enumerator = <8>;
+		};
+
+		led@29 {
+			reg = <29>;	/* segment 8 green */
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_INDICATOR;
+			function-enumerator = <8>;
+		};
+
+		led@30 {
+			reg = <30>;	/* segment 8 blue */
+			color = <LED_COLOR_ID_BLUE>;
+			function = LED_FUNCTION_INDICATOR;
+			function-enumerator = <8>;
+		};
+
+		led@31 {
+			reg = <31>;	/* segment 9 red */
+			color = <LED_COLOR_ID_RED>;
+			function = LED_FUNCTION_INDICATOR;
+			function-enumerator = <9>;
+		};
+
+		led@32 {
+			reg = <32>;	/* segment 9 green */
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_INDICATOR;
+			function-enumerator = <9>;
+		};
+
+		led@33 {
+			reg = <33>;	/* segment 9 blue */
+			color = <LED_COLOR_ID_BLUE>;
+			function = LED_FUNCTION_INDICATOR;
+			function-enumerator = <9>;
+		};
+
+		led@34 {
+			reg = <34>;	/* segment 10 red */
+			color = <LED_COLOR_ID_RED>;
+			function = LED_FUNCTION_INDICATOR;
+			function-enumerator = <10>;
+		};
+
+		led@35 {
+			reg = <35>;	/* segment 10 green */
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_INDICATOR;
+			function-enumerator = <10>;
+		};
+
+		led@36 {
+			reg = <36>;	/* segment 10 blue */
+			color = <LED_COLOR_ID_BLUE>;
+			function = LED_FUNCTION_INDICATOR;
+			function-enumerator = <10>;
+		};
+
+		led@1 {
+			reg = <1>;	/* segment 11 red */
+			color = <LED_COLOR_ID_RED>;
+			function = LED_FUNCTION_INDICATOR;
+			function-enumerator = <11>;
+		};
+
+		led@2 {
+			reg = <2>;	/* segment 11 green */
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_INDICATOR;
+			function-enumerator = <11>;
+		};
+
+		led@3 {
+			reg = <3>;	/* segment 11 blue */
+			color = <LED_COLOR_ID_BLUE>;
+			function = LED_FUNCTION_INDICATOR;
+			function-enumerator = <11>;
+		};
+	};
+
+	/* Board variant of the TSL2572; no ACK at 0x44 on this unit [verified] */
+	light-sensor@44 {
+		compatible = "ti,opt3001";
+		reg = <0x44>;
+		status = "disabled";
+	};
+
+	/*
+	 * Ambient light. ID reg 0x3d (Swordfish family) [verified]. No interrupt line in
+	 * the stock DT; stock also carries custom lux coefficients mainline cannot take.
+	 */
+	light-sensor@39 {
+		compatible = "amstaos,tsl2572";
+		reg = <0x39>;
+	};
+};
+
+&i2c1 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&i2c1_pins>;
+	clock-frequency = <400000>;
+	status = "okay";	/* RT5738 Vproc @0x57: no driver, read-only probing */
+};
+
+&i2c2 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&i2c2_pins>;
+	clock-frequency = <400000>;
+	status = "okay";
+
+	/* Speaker amp, I2S_8CH out (GPIO25/55-57). Stock: S24_LE @ 96 kHz; 48 kHz gives HF static */
+	tas2770: amplifier@44 {
+		compatible = "ti,tas2770";
+		reg = <0x44>;
+		/* high = run: stock 4.4 drives GPIO10 high [verified, TWRP pin dump] */
+		reset-gpios = <&pio 10 GPIO_ACTIVE_HIGH>;
+		/*
+		 * IRQZ on GPIO9. LK leaves it an output driven low; stock 4.4 has it as an
+		 * input with pull-down [verified, pin dumps]. The driver never requests the
+		 * IRQ, so the pinctrl state is what makes it an input.
+		 */
+		interrupt-parent = <&pio>;
+		interrupts = <9 IRQ_TYPE_LEVEL_LOW>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&amp_irq_pins>;
+		#sound-dai-cells = <0>;
+	};
+};
+
+&pio {
+	/*
+	 * IS31FL3236 SDB (high = run). Found as output-high before the kernel runs
+	 * (DIR/DOUT bit 4 set) [verified 2026-12-01]; the stock vendor flag 1 is not
+	 * GPIO_ACTIVE_LOW semantics. Mainline is31fl32xx has no SDB support, so hog it.
+	 */
+	/* ADC3101 reset (both), high = run; stock 4.4 drives it high [verified] */
+	adc-reset-hog {
+		gpio-hog;
+		gpios = <2 GPIO_ACTIVE_HIGH>;
+		output-high;
+		line-name = "adc-reset";
+	};
+
+	led-sdb-hog {
+		gpio-hog;
+		gpios = <4 GPIO_ACTIVE_HIGH>;
+		output-high;
+		line-name = "led-sdb";
+	};
+
+	uart0_pins: uart0-pins {
+		pins-rx {
+			pinmux = <MT8516_PIN_62_URXD0__FUNC_URXD0>;
+			input-enable;
+			bias-pull-up;
+		};
+		pins-tx {
+			pinmux = <MT8516_PIN_63_UTXD0__FUNC_UTXD0>;
+		};
+	};
+
+	gpio_keys_pins: gpio-keys-pins {
+		pins-keys {
+			pinmux = <MT8516_PIN_7_EINT7__FUNC_GPIO7>,
+				 <MT8516_PIN_12_EINT12__FUNC_GPIO12>,
+				 <MT8516_PIN_42_KPCOL0__FUNC_GPIO42>,
+				 <MT8516_PIN_108_MSDC1_DAT2__FUNC_GPIO108>;
+			input-enable;
+			bias-pull-up;
+		};
+	};
+
+	/* Stock "audiodefault" group decoded [stock-dt]: I2S_8CH out to the TAS2770,
+	 * TDM_RX in from the two ADC3101s, I2S0 in and I2S3 out (peers unknown). */
+	audio_pins: audio-pins {
+		pins-audio {
+			pinmux = <MT8516_PIN_55_I2S_DATA_IN__FUNC_I2S_8CH_DO1>,
+				 <MT8516_PIN_56_I2S_LRCK__FUNC_I2S_8CH_LRCK>,
+				 <MT8516_PIN_57_I2S_BCK__FUNC_I2S_8CH_BCK>,
+				 <MT8516_PIN_25_EINT25__FUNC_I2S_8CH_MCK>,
+				 <MT8516_PIN_101_CMDAT1__FUNC_TDM_RX_BCK>,
+				 <MT8516_PIN_102_CMMCLK__FUNC_TDM_RX_LRCK>,
+				 <MT8516_PIN_103_CMPCLK__FUNC_TDM_RX_DI>,
+				 <MT8516_PIN_36_MRG_CLK__FUNC_I2S0_BCK>,
+				 <MT8516_PIN_37_MRG_SYNC__FUNC_I2S0_LRCK>,
+				 <MT8516_PIN_38_MRG_DI__FUNC_I2S0_DI>,
+				 <MT8516_PIN_20_EINT20__FUNC_I2S3_DO>;
+			drive-strength = <4>;
+		};
+	};
+
+	amp_irq_pins: amp-irq-pins {
+		pins-irq {
+			pinmux = <MT8516_PIN_9_EINT9__FUNC_GPIO9>;
+			input-enable;
+			bias-pull-down;
+		};
+	};
+
+	i2c0_pins: i2c0-pins {
+		pins-i2c {
+			pinmux = <MT8516_PIN_58_SDA0__FUNC_SDA0_0>,
+				 <MT8516_PIN_59_SCL0__FUNC_SCL0_0>;
+			bias-disable;
+		};
+	};
+
+	i2c1_pins: i2c1-pins {
+		pins-i2c {
+			pinmux = <MT8516_PIN_52_SDA1__FUNC_SDA1_0>,
+				 <MT8516_PIN_53_SCL1__FUNC_SCL1_0>;
+			bias-disable;
+		};
+	};
+
+	i2c2_pins: i2c2-pins {
+		pins-i2c {
+			pinmux = <MT8516_PIN_60_SDA2__FUNC_SDA2_0>,
+				 <MT8516_PIN_61_SCL2__FUNC_SCL2_0>;
+			bias-disable;
+		};
+	};
+
+	mmc0_pins_default: mmc0-default-pins {
+		pins-cmd-dat {
+			pinmux = <MT8516_PIN_120_MSDC0_DAT0__FUNC_MSDC0_DAT0>,
+				 <MT8516_PIN_119_MSDC0_DAT1__FUNC_MSDC0_DAT1>,
+				 <MT8516_PIN_118_MSDC0_DAT2__FUNC_MSDC0_DAT2>,
+				 <MT8516_PIN_117_MSDC0_DAT3__FUNC_MSDC0_DAT3>,
+				 <MT8516_PIN_113_MSDC0_DAT4__FUNC_MSDC0_DAT4>,
+				 <MT8516_PIN_112_MSDC0_DAT5__FUNC_MSDC0_DAT5>,
+				 <MT8516_PIN_111_MSDC0_DAT6__FUNC_MSDC0_DAT6>,
+				 <MT8516_PIN_110_MSDC0_DAT7__FUNC_MSDC0_DAT7>,
+				 <MT8516_PIN_115_MSDC0_CMD__FUNC_MSDC0_CMD>;
+			input-enable;
+			bias-pull-up;
+		};
+		pins-clk {
+			pinmux = <MT8516_PIN_116_MSDC0_CLK__FUNC_MSDC0_CLK>;
+			bias-pull-down;
+		};
+		pins-rst {
+			pinmux = <MT8516_PIN_114_MSDC0_RSTB__FUNC_MSDC0_RSTB>;
+			bias-pull-up;
+		};
+	};
+
+	mmc0_pins_uhs: mmc0-uhs-pins {
+		pins-cmd-dat {
+			pinmux = <MT8516_PIN_120_MSDC0_DAT0__FUNC_MSDC0_DAT0>,
+				 <MT8516_PIN_119_MSDC0_DAT1__FUNC_MSDC0_DAT1>,
+				 <MT8516_PIN_118_MSDC0_DAT2__FUNC_MSDC0_DAT2>,
+				 <MT8516_PIN_117_MSDC0_DAT3__FUNC_MSDC0_DAT3>,
+				 <MT8516_PIN_113_MSDC0_DAT4__FUNC_MSDC0_DAT4>,
+				 <MT8516_PIN_112_MSDC0_DAT5__FUNC_MSDC0_DAT5>,
+				 <MT8516_PIN_111_MSDC0_DAT6__FUNC_MSDC0_DAT6>,
+				 <MT8516_PIN_110_MSDC0_DAT7__FUNC_MSDC0_DAT7>,
+				 <MT8516_PIN_115_MSDC0_CMD__FUNC_MSDC0_CMD>;
+			input-enable;
+			drive-strength = <MTK_DRIVE_6mA>;
+			bias-pull-up = <MTK_PUPD_SET_R1R0_01>;
+		};
+		pins-clk {
+			pinmux = <MT8516_PIN_116_MSDC0_CLK__FUNC_MSDC0_CLK>;
+			drive-strength = <MTK_DRIVE_8mA>;
+			bias-pull-down = <MTK_PUPD_SET_R1R0_10>;
+		};
+		pins-rst {
+			pinmux = <MT8516_PIN_114_MSDC0_RSTB__FUNC_MSDC0_RSTB>;
+			bias-pull-up;
+		};
+	};
+
+	mmc2_pins_default: mmc2-default-pins {
+		pins-cmd-dat {
+			pinmux = <MT8516_PIN_70_MSDC2_DAT0__FUNC_MSDC2_DAT0>,
+				 <MT8516_PIN_71_MSDC2_DAT1__FUNC_MSDC2_DAT1>,
+				 <MT8516_PIN_72_MSDC2_DAT2__FUNC_MSDC2_DAT2>,
+				 <MT8516_PIN_73_MSDC2_DAT3__FUNC_MSDC2_DAT3>,
+				 <MT8516_PIN_68_MSDC2_CMD__FUNC_MSDC2_CMD>;
+			input-enable;
+			drive-strength = <MTK_DRIVE_8mA>;
+			bias-pull-up = <MTK_PUPD_SET_R1R0_10>;
+		};
+		pins-clk {
+			pinmux = <MT8516_PIN_69_MSDC2_CLK__FUNC_MSDC2_CLK>;
+			drive-strength = <MTK_DRIVE_6mA>;
+			bias-pull-down = <MTK_PUPD_SET_R1R0_10>;
+		};
+	};
+
+	mmc2_pins_uhs: mmc2-uhs-pins {
+		pins-cmd-dat {
+			pinmux = <MT8516_PIN_70_MSDC2_DAT0__FUNC_MSDC2_DAT0>,
+				 <MT8516_PIN_71_MSDC2_DAT1__FUNC_MSDC2_DAT1>,
+				 <MT8516_PIN_72_MSDC2_DAT2__FUNC_MSDC2_DAT2>,
+				 <MT8516_PIN_73_MSDC2_DAT3__FUNC_MSDC2_DAT3>,
+				 <MT8516_PIN_68_MSDC2_CMD__FUNC_MSDC2_CMD>;
+			input-enable;
+			drive-strength = <MTK_DRIVE_8mA>;
+			bias-pull-up = <MTK_PUPD_SET_R1R0_10>;
+		};
+		pins-clk {
+			pinmux = <MT8516_PIN_69_MSDC2_CLK__FUNC_MSDC2_CLK>;
+			drive-strength = <MTK_DRIVE_6mA>;
+			bias-pull-down = <MTK_PUPD_SET_R1R0_10>;
+		};
+	};
+
+	/*
+	 * Stage 3 audio pinmux (decoded from stock "audiodefault"):
+	 *   I2S_8CH out: GPIO25 MCK, GPIO55 DO1, GPIO56 LRCK, GPIO57 BCK  -> TAS2770
+	 *   TDM_RX in:   GPIO101 BCK, GPIO102 LRCK, GPIO103 DI           -> 2x AIC3101
+	 *   I2S0 in:     GPIO36 BCK, GPIO37 LRCK, GPIO38 DI  (function unknown)
+	 *   I2S3 out:    GPIO20 DO                          (function unknown)
+	 * Echo reference is internal AFE loopback (DL1 -> AWB), not a pin.
+	 * Headphone jack is the SoC's internal codec (ADDA) + ACCDET.
+	 */
+};
+
+/ {
+	sound {
+		compatible = "amzn,donut-sound";
+		mediatek,platform = <&afe>;
+		mediatek,speaker-codec = <&tas2770>;
+		mediatek,mic-codecs = <&mic_adc0>, <&mic_adc1>;
+	};
+};

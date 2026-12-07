@@ -1,0 +1,30 @@
+[Unit]
+Description=Microphone front end (donut-aec: 4 mics + speaker loopback from ALSA -> echo cancellation + beamforming -> PipeWire)
+# The FIFO lives in lva's runtime dir and is created by lva's PipeWire
+# (pipewire.conf.d/60-opendonut-aec.conf); donut-aec retries until it exists.
+After=sound.target user@988.service
+Wants=user@988.service
+Before=linux-voice-assistant.service
+
+[Service]
+User=lva
+Group=audio
+# The default front end (--frontend afe, aec/afe.h): all four mics, per-mic
+# subband NLMS echo cancellation, 8 fixed beams, beam-referenced residual
+# cancellation and beam-group selection, after Fire OS's ASR path (docs/audio.md:
+# 29/78 wake words over playback vs 25 for AEC3's linear output on mic 0,
+# no false triggers). Fallback: --frontend aec3 --output linear.
+# +12 dB on the mics (as Fire OS's MicBoost): at the raw level a talker across
+# the room reaches the wake word model at about -60 dBFS and is missed even
+# with nothing playing.
+# +18 dB: at +12 speech near the device reached Home
+# Assistant at about -45 dBFS RMS and its VAD missed a request.
+ExecStart=/usr/local/bin/donut-aec --gain-db 18
+Restart=always
+RestartSec=2
+# 10 ms blocks from two PCMs read in lockstep: keep it ahead of everything else
+CPUSchedulingPolicy=fifo
+CPUSchedulingPriority=40
+
+[Install]
+WantedBy=multi-user.target

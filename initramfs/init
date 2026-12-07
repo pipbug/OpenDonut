@@ -1,0 +1,137 @@
+#!/bin/busybox sh
+# donut initramfs: pick a rootfs slot (system_a / system_b), mount it and
+# switch_root into systemd. Rescue (no bootable rootfs, or Enter pressed on the
+# UART within 2 s): stay here with a shell on ttyS0 plus the USB gadget and adbd.
+#
+# A/B state lives on userdata in /data/opendonut/boot/, written by this
+# script and by donut-slot (rootfs/overlay/usr/local/sbin/donut-slot):
+#   slot          known-good rootfs slot, "a" or "b" (missing: b)
+#   try           "<slot> <tries left>": a newly installed slot on trial
+#   kernel-tries  boots of a boot_a that differs from boot_b (a new kernel)
+#   kernel-good   sha1 of boot_b when donut-slot last promoted a kernel into it
+#   last-boot     what this script decided, for donut-slot status
+# A boot counts as good when donut-boot-ok.service runs `donut-slot mark-good`
+# (health check after boot). Each boot without it costs the trial a try; at 0
+# the known-good slot boots again. LK always loads boot_a, so a kernel on trial
+# that misses 3 health checks is replaced by boot_b's copy (only when boot_b
+# still matches kernel-good, i.e. holds a kernel that once passed). Hangs and
+# panics get here too: systemd drives the watchdog, panic reboots after 10 s.
+#
+# Writes from here: the state files on userdata, and boot_b -> boot_a on a
+# kernel rollback. Nothing else on the eMMC.
+/bin/busybox --install -s /bin
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs devtmpfs /dev 2>/dev/null
+mount -t pstore pstore /sys/fs/pstore 2>/dev/null
+mkdir -p /dev/pts && mount -t devpts devpts /dev/pts 2>/dev/null
+
+log() { echo "donut: $*" > /dev/kmsg; }
+log "mainline $(uname -r) up"
+log "board: $(cat /proc/device-tree/model 2>/dev/null)"
+
+rescue() {
+	log "rescue shell: $*"
+	sync
+	umount /state 2>/dev/null
+	# USB network gadget + adbd over TCP; failures go to the kernel log
+	/bin/usb-gadget &
+	# console is ttyS0 if LK's console= args didn't win; fall back to it explicitly
+	exec setsid cttyhack sh -l </dev/ttyS0 >/dev/ttyS0 2>&1
+}
+
+# partition by GPT name: device numbering is not an interface
+part() {
+	for u in /sys/class/block/mmcblk0p*/uevent; do
+		grep -qx "PARTNAME=$1" "$u" && { echo "/dev/$(sed -n 's/^DEVNAME=//p' "$u")"; return; }
+	done
+}
+
+# eMMC may still be probing
+i=0
+while [ -z "$(part userdata)" ] && [ $i -lt 30 ]; do sleep 0.1; i=$((i + 1)); done
+
+echo "donut: press Enter within 2 s for the initramfs shell" > /dev/ttyS0
+if read -t 2 _ </dev/ttyS0; then
+	rescue "requested on the UART"
+fi
+
+# --- state on userdata (without it: boot the default slot, keep no state) ---
+B=
+mkdir -p /state
+if [ -n "$(part userdata)" ] && mount -t ext4 -o rw,noatime "$(part userdata)" /state 2>/dev/null; then
+	B=/state/opendonut/boot
+	mkdir -p "$B"
+else
+	log "no userdata: booting without A/B state"
+fi
+get() { [ -n "$B" ] && [ -f "$B/$1" ] && cat "$B/$1"; }
+put() { [ -n "$B" ] && { echo "$2" > "$B/$1.new" && mv "$B/$1.new" "$B/$1"; }; }
+
+# --- kernel on trial: boot_a differs from the last kernel that passed ---
+ka=$(part boot_a) kb=$(part boot_b)
+if [ -n "$B" ] && [ -n "$ka" ] && [ -n "$kb" ] && ! cmp -s "$ka" "$kb"; then
+	n=$(($(get kernel-tries || echo 0) + 1))
+	put kernel-tries $n
+	log "kernel on trial (boot_a != boot_b), boot $n of 3"
+	if [ $n -gt 3 ]; then
+		good=$(get kernel-good)
+		if [ -n "$good" ] && [ "$(sha1sum < "$kb" | cut -d' ' -f1)" = "$good" ]; then
+			log "kernel failed 3 health checks: restoring boot_b over boot_a"
+			dd if="$kb" of="$ka" bs=1M conv=fsync 2>/dev/null
+			if cmp -s "$ka" "$kb"; then
+				rm -f "$B/kernel-tries"
+				put last-boot "kernel rolled back from boot_b"
+				sync
+				umount /state
+				reboot -f
+			fi
+			log "boot_a does not match boot_b after the copy; carrying on"
+		else
+			log "kernel failed 3 health checks, but boot_b holds no promoted kernel: no rollback"
+		fi
+	fi
+fi
+
+# --- rootfs slot ---
+active=$(get slot || echo b)
+case "$active" in a | b) ;; *) active=b ;; esac
+other() { [ "$1" = a ] && echo b || echo a; }
+boot=$active why="known good"
+set -- $(get try)
+if [ $# -eq 2 ] && [ "$1" != "$active" ]; then
+	if [ "$2" -gt 0 ] 2>/dev/null; then
+		put try "$1 $(($2 - 1))"
+		boot=$1 why="on trial, $(($2 - 1)) tries left after this one"
+	else
+		log "slot $1 failed its trial: back to slot $active"
+		put failed "$1 $(date +%s)"
+		rm -f "$B/try"
+	fi
+elif [ $# -gt 0 ]; then
+	rm -f "$B/try"
+fi
+
+# mount a slot and check it holds a systemd rootfs (Fire OS on system_a doesn't)
+try_mount() {
+	r=$(part system_$1)
+	[ -n "$r" ] || return 1
+	mount -t ext4 -o rw,noatime,errors=remount-ro "$r" /newroot 2>/dev/null || return 1
+	[ -x /newroot/sbin/init ] && [ -f /newroot/etc/os-release ] && return 0
+	umount /newroot
+	return 1
+}
+mkdir -p /newroot
+if ! try_mount $boot; then
+	log "slot $boot ($why) is not bootable"
+	[ "$boot" != "$active" ] && { rm -f "$B/try"; put failed "$boot $(date +%s) (not bootable)"; }
+	boot=$(other $boot) why="fallback"
+	try_mount $boot || rescue "no bootable rootfs on system_a or system_b"
+fi
+log "booting slot $boot ($why) from $(part system_$boot)"
+put last-boot "slot $boot ($why)"
+sync
+[ -n "$B" ] && umount /state
+
+for d in dev proc sys; do mount --move /$d /newroot/$d; done
+exec switch_root /newroot /sbin/init

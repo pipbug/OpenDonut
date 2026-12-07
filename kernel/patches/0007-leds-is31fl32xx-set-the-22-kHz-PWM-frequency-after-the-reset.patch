@@ -1,0 +1,54 @@
+From: OpenDonut <noreply@example.invalid>
+Subject: [PATCH] leds: is31fl32xx: set the 22 kHz PWM frequency after the reset
+
+probe() runs is31fl32xx_parse_dt(), which writes the output frequency
+register for "issi,22khz-pwm", and then is31fl32xx_init_regs(), whose
+software reset returns every register, the frequency one included, to its
+default. The PWM therefore always runs at 3 kHz: audible as capacitor
+whine on the Amazon Echo Dot 3rd gen, whose stock firmware writes 0x4b
+after the reset. Move the write into is31fl32xx_init_regs(), after the
+reset.
+
+--- a/drivers/leds/leds-is31fl32xx.c
++++ b/drivers/leds/leds-is31fl32xx.c
+@@ -344,6 +344,18 @@
+ 	if (ret)
+ 		return ret;
+ 
++	/* after the reset, which returns the PWM frequency to its 3 kHz default */
++	if ((cdef->output_frequency_setting_reg != IS31FL32XX_REG_NONE) &&
++	    of_property_read_bool(dev_of_node(&priv->client->dev), "issi,22khz-pwm")) {
++		ret = is31fl32xx_write(priv, cdef->output_frequency_setting_reg,
++				       IS31FL32XX_PWM_FREQUENCY_22KHZ);
++		if (ret) {
++			dev_err(&priv->client->dev,
++				"Failed to write output PWM frequency register\n");
++			return ret;
++		}
++	}
++
+ 	/*
+ 	 * Set enable bit for all channels.
+ 	 * We will control state with PWM registers alone.
+@@ -418,21 +430,8 @@
+ static int is31fl32xx_parse_dt(struct device *dev,
+ 			       struct is31fl32xx_priv *priv)
+ {
+-	const struct is31fl32xx_chipdef *cdef = priv->cdef;
+ 	int ret = 0;
+ 
+-	if ((cdef->output_frequency_setting_reg != IS31FL32XX_REG_NONE) &&
+-	    of_property_read_bool(dev_of_node(dev), "issi,22khz-pwm")) {
+-
+-		ret = is31fl32xx_write(priv, cdef->output_frequency_setting_reg,
+-				       IS31FL32XX_PWM_FREQUENCY_22KHZ);
+-
+-		if (ret) {
+-			dev_err(dev, "Failed to write output PWM frequency register\n");
+-			return ret;
+-		}
+-	}
+-
+ 	for_each_available_child_of_node_scoped(dev_of_node(dev), child) {
+ 		struct led_init_data init_data = {};
+ 		struct is31fl32xx_led_data *led_data =

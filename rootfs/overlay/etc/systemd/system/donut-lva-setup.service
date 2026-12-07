@@ -1,0 +1,15 @@
+[Unit]
+Description=Install the voice satellite payload on userdata if missing (libmpv, LVA)
+After=donut-persist.service network-online.target
+Wants=network-online.target
+RequiresMountsFor=/data
+Before=linux-voice-assistant.service donut-buttons.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/donut-lva-setup
+TimeoutStartSec=30min
+
+[Install]
+WantedBy=multi-user.target

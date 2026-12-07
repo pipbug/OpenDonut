@@ -1,0 +1,23 @@
+From: OpenDonut <noreply@example.invalid>
+Subject: [PATCH] clk: mediatek: mt8516: keep armpll and mainpll always on
+
+Nothing claims armpll (CPU clock via ifr_mux1_sel, no cpufreq) or mainpll
+(bus) with a prepare count, so clk_disable_unused() powers both PLLs down
+and the board freezes right after "clk: Disabling unused clocks" (seen on
+Echo Dot 3 / donut). Mark them PLL_AO like mt8365's armpll.
+
+--- a/drivers/clk/mediatek/clk-mt8516-apmixedsys.c
++++ b/drivers/clk/mediatek/clk-mt8516-apmixedsys.c
+@@ -57,10 +57,10 @@
+ };
+ 
+ static const struct mtk_pll_data plls[] = {
+-	PLL(CLK_APMIXED_ARMPLL, "armpll", 0x0100, 0x0110, 0, 0,
++	PLL(CLK_APMIXED_ARMPLL, "armpll", 0x0100, 0x0110, 0, PLL_AO,
+ 	    21, 0x0104, 24, 0, 0x0104, 0),
+ 	PLL(CLK_APMIXED_MAINPLL, "mainpll", 0x0120, 0x0130, 0,
+-	    HAVE_RST_BAR, 21, 0x0124, 24, 0, 0x0124, 0),
++	    HAVE_RST_BAR | PLL_AO, 21, 0x0124, 24, 0, 0x0124, 0),
+ 	PLL(CLK_APMIXED_UNIVPLL, "univpll", 0x0140, 0x0150, 0x30000000,
+ 	    HAVE_RST_BAR, 7, 0x0144, 24, 0, 0x0144, 0),
+ 	PLL_B(CLK_APMIXED_MMPLL, "mmpll", 0x0160, 0x0170, 0, 0,

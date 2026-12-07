@@ -1,0 +1,11 @@
+[Unit]
+Description=Retry the Wi-Fi probe (rebind, then reboot once) if wlan0 did not come up at boot
+After=donut-persist.service donut-wifi-mac.service
+RequiresMountsFor=/data
+
+[Service]
+Type=simple
+ExecStart=/usr/local/sbin/donut-wifi-watchdog
+
+[Install]
+WantedBy=multi-user.target

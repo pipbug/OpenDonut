@@ -1,0 +1,30 @@
+#!/bin/sh
+# Keep device state on userdata (/data, ext4) so it survives rootfs reflashes:
+# each path below is bind-mounted from /data/opendonut/<path>, seeded from the
+# rootfs copy the first time. Without /data nothing changes (state then lives on
+# the rootfs as before). Fire OS on system_a mounts the same ext4 as its /data;
+# our state stays under opendonut/.
+set -e
+P=/data/opendonut
+PATHS="/etc/wpa_supplicant /var/lib/bluetooth /etc/ssh /root /var/log/journal /var/lib/alsa"
+# moved, not just kept: after seeding /data the rootfs copy is emptied to free
+# the (1 GiB) rootfs; regenerable apt data only (apt-get update rebuilds it)
+MOVE="/var/lib/apt/lists /var/cache/apt"
+
+mountpoint -q /data || { echo "/data not mounted; state stays on the rootfs"; exit 0; }
+mkdir -p "$P"
+for d in $PATHS $MOVE; do
+	t="$P$d"
+	if [ ! -d "$t" ]; then
+		mkdir -p "$t"
+		if [ -d "$d" ]; then
+			cp -a "$d/." "$t/"
+			chmod --reference="$d" "$t"
+			chown --reference="$d" "$t"
+			case " $MOVE " in *" $d "*) find "$d" -mindepth 1 -delete ;; esac
+		fi
+	fi
+	mkdir -p "$d"
+	mountpoint -q "$d" || mount --bind "$t" "$d"
+done
+echo "persistent: $PATHS; moved: $MOVE"

@@ -1,0 +1,12 @@
+[Unit]
+Description=USB ECM gadget (configfs) for adb over TCP
+After=systemd-modules-load.service
+Before=systemd-networkd.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/usb-gadget gadget
+
+[Install]
+WantedBy=multi-user.target
